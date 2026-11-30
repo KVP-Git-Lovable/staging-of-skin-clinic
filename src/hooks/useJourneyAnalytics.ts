@@ -37,6 +37,8 @@ export function useJourneyAnalytics(journeyId: string, range: { from: Date; to: 
           .from("comms_journey_message_log")
           .select("id, patient_id, node_id, status, delivery_status, error_code, error_message, sent_at")
           .eq("journey_id", journeyId)
+          // Meta Ad steps also write to this log; message analytics count WhatsApp only.
+          .eq("channel", "whatsapp")
           .order("sent_at", { ascending: false })
           .range(from, to)
       ),

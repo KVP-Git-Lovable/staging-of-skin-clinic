@@ -37,6 +37,10 @@ export interface Journey {
   created_at: string;
   updated_at: string;
   schedule: JourneySchedule | null;
+  /** Optional campaign window and budget, used by the Meta Ad step. */
+  start_date?: string | null;
+  end_date?: string | null;
+  budget_cap?: number | null;
 }
 
 export const statusColors: Record<string, string> = {

@@ -13,6 +13,10 @@ describe("Deno copies match the frontend originals", () => {
   it("journey schedule math", () => {
     expect(read("supabase/functions/_shared/comms-schedule.ts")).toBe(read("src/lib/comms/schedule.ts"));
   });
+  it("meta ad schedule and budget rules", () => {
+    expect(read("supabase/functions/_shared/comms-meta-ad-schedule.ts")).toBe(read("src/lib/comms/metaAdSchedule.ts"));
+    expect(read("supabase/functions/_shared/comms-meta-ad-budget.ts")).toBe(read("src/lib/comms/metaAdBudget.ts"));
+  });
   it("journey graph helpers", () => {
     expect(read("supabase/functions/_shared/comms-journey-graph.ts")).toBe(read("src/lib/comms/journeyGraph.ts"));
   });

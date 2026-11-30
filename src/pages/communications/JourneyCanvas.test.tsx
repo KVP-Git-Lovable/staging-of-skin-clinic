@@ -14,7 +14,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {
       const q: Record<string, unknown> = {};
-      for (const m of ["select", "eq", "gte", "order", "limit"]) q[m] = () => q;
+      for (const m of ["select", "eq", "gte", "order", "limit", "not", "neq", "in", "or"]) q[m] = () => q;
       q.maybeSingle = () => Promise.resolve({ data: table === "comms_journeys" ? journey : null, error: null });
       q.range = (from: number) => Promise.resolve({ data: from === 0 && table === "comms_journey_enrollments" ? enrollments : [], error: null });
       q.then = (resolve: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve);
@@ -34,6 +34,7 @@ vi.mock("@xyflow/react", async () => {
     useNodesInitialized: () => false, Handle: () => null, Position: {},
   };
 });
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ staffProfile: { id: "s1" } }) }));
 vi.mock("@/pages/communications/JourneyAnalytics", () => ({ JourneyAnalyticsView: ({ id }: { id: string }) => <div>analytics for {id}</div> }));
 
 import JourneyCanvas from "./JourneyCanvas";
@@ -52,7 +53,7 @@ describe("journey screen tabs", () => {
   it("opens on the canvas with the existing header actions", async () => {
     renderAt("/communications/journeys/j1");
     await waitFor(() => expect(screen.getByTestId("flow")).toBeInTheDocument());
-    for (const t of ["Canvas", "Analytics", "Members"]) expect(screen.getByRole("tab", { name: t })).toBeInTheDocument();
+    for (const t of ["Canvas", "Approval, Schedule & Exclusions", "Analytics", "Members"]) expect(screen.getByRole("tab", { name: t })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /submit for approval/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /schedule/i })).toBeInTheDocument();
   });
@@ -65,6 +66,21 @@ describe("journey screen tabs", () => {
     openTab("Members");
     expect(await screen.findByText("Asha Rao")).toBeInTheDocument();
     expect(screen.getByTestId("flow")).toBeInTheDocument();
+  });
+
+  it("offers the Meta Ad step on the canvas", async () => {
+    renderAt("/communications/journeys/j1");
+    await waitFor(() => expect(screen.getByTestId("flow")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /meta ad/i })).toBeInTheDocument();
+  });
+
+  it("shows approval, schedule, exclusions, budget and activity in the settings tab", async () => {
+    renderAt("/communications/journeys/j1?tab=settings");
+    for (const title of ["Approval", "Schedule", "Campaign window and budget", "Cost estimate", "Activity"]) {
+      expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("heading", { name: /excluded patients/i })).toBeInTheDocument();
+    expect(await screen.findByText("No one is excluded.")).toBeInTheDocument();
   });
 
   it("opens a tab named in the address, drawing the canvas only when it is shown", async () => {

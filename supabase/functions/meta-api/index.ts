@@ -2544,6 +2544,132 @@ Deno.serve(async (req) => {
         return json({ success: true, campaigns, ad_sets: adSets, ads });
       }
 
+      /* ---------------------- journey "Meta Ad" step ------------------------ */
+      case "journey_create_audience": {
+        // Creates the audience one journey step feeds and makes it the ad set's only included audience.
+        const journeyId = String(payload.journey_id || "");
+        const nodeId = String(payload.node_id || "");
+        const adSetId = String(payload.ad_set_id || "");
+        if (!journeyId || !nodeId || !adSetId) return json({ error: "journey_id, node_id and ad_set_id are required" }, 400);
+        const { data: existing } = await db.from("comms_journey_meta_ad_links").select("*").eq("journey_id", journeyId).eq("node_id", nodeId).maybeSingle();
+        if (existing) {
+          if (existing.ad_set_id !== adSetId) return json({ error: "This Meta Ad step is already linked to a different ad set. Delete the step and add a new one to change it." }, 409);
+          return json({ success: true, link: existing, already_existed: true });
+        }
+        if (payload.replace_confirmed !== true) return json({ error: "Confirm that the ad set's audience may be replaced" }, 400);
+
+        const { data: adset } = await db.from("social_ad_sets").select("id, name, external_id, campaign_id").eq("id", adSetId).maybeSingle();
+        if (!adset) return json({ error: "Ad set not found" }, 404);
+        if (!adset.external_id) return json({ error: `Publish the ad set "${adset.name}" to Meta first` }, 409);
+        const { data: camp } = await db.from("social_campaigns").select("ad_account_id").eq("id", adset.campaign_id).maybeSingle();
+        const adAccount = normalizeActId(camp?.ad_account_id || conn.default_ad_account_id);
+        if (!adAccount) return json({ error: "Select a default Ad Account first" }, 409);
+
+        // Read the live targeting before creating anything: replacing targeting without it would wipe the ad set's settings.
+        const live = await step("Read ad set targeting", () => graph(`/${adset.external_id}`, { token: userToken, params: { fields: "targeting" } }));
+        const liveTargeting = (live?.targeting && typeof live.targeting === "object") ? live.targeting as Record<string, unknown> : null;
+        if (!liveTargeting) return json({ error: "Meta did not return the ad set's targeting, so nothing was changed" }, 502);
+
+        const audienceName = String(payload.name || `Journey audience ${journeyId}`).slice(0, 200);
+        const created = await step("Create custom audience on Meta", () => graph(`/${adAccount}/customaudiences`, {
+          token: userToken, method: "POST",
+          body: { name: audienceName, description: `Grows as patients reach the Meta Ad step of journey ${journeyId}`, subtype: "CUSTOM", customer_file_source: "USER_PROVIDED_ONLY" },
+        }));
+        const externalId = String(created.id);
+        const removeOrphan = async () => {
+          try { await graph(`/${externalId}`, { token: userToken, method: "DELETE" }); } catch (e) { console.error("could not delete unused audience", (e as Error).message); }
+          await db.from("social_custom_audiences").delete().eq("external_id", externalId);
+        };
+        const { data: audienceRow, error: audErr } = await db.from("social_custom_audiences").insert({
+          platform: "meta", connection_id: conn.id, ad_account_id: adAccount, external_id: externalId, name: audienceName,
+          source: "journey", origin: "journey_node", origin_ref: `${journeyId}:${nodeId}`, row_count: 0, status: "ready", created_by: authUserId,
+        }).select("id").single();
+        if (audErr) { await removeOrphan(); throw new Error(`Could not record the audience: ${audErr.message}`); }
+
+        const excluded = Array.isArray(liveTargeting.excluded_custom_audiences) ? liveTargeting.excluded_custom_audiences as { id?: unknown }[] : [];
+        const targeting = {
+          ...liveTargeting,
+          custom_audiences: [{ id: externalId }],
+          excluded_custom_audiences: excluded.filter((a) => String(a?.id) !== externalId),
+          targeting_automation: { advantage_audience: 0 },
+        };
+        try {
+          await step("Attach audience to ad set", () => graph(`/${adset.external_id}`, { token: userToken, method: "POST", body: { targeting } }));
+        } catch (e) {
+          await removeOrphan();
+          throw e;
+        }
+        await db.from("social_ad_sets").update({ custom_audience_id: audienceRow.id, last_synced_at: new Date().toISOString() }).eq("id", adset.id);
+        const { data: link, error: linkErr } = await db.from("comms_journey_meta_ad_links").insert({
+          journey_id: journeyId, node_id: nodeId, ad_set_id: adset.id, audience_id: audienceRow.id, created_by: authUserId,
+        }).select("*").single();
+        if (linkErr) throw new Error(`The audience is attached on Meta but recording it failed: ${linkErr.message}`);
+        return json({ success: true, link });
+      }
+      case "journey_set_schedule": {
+        // Sends only start_time / end_time, unlike publish_adset which rewrites targeting, bids and budget.
+        const { data: adset } = await db.from("social_ad_sets").select("id, external_id").eq("id", payload.ad_set_id).maybeSingle();
+        if (!adset?.external_id) return json({ error: "The ad set is not published on Meta" }, 409);
+        const startMs = payload.start_at ? Date.parse(String(payload.start_at)) : NaN;
+        const endMs = payload.end_at ? Date.parse(String(payload.end_at)) : NaN;
+        if (payload.start_at && Number.isNaN(startMs)) return json({ error: "Invalid start date" }, 400);
+        if (payload.end_at && Number.isNaN(endMs)) return json({ error: "Invalid end date" }, 400);
+        if (!payload.start_at && !payload.end_at) return json({ error: "A start or end date is required" }, 400);
+        if (payload.end_at && endMs <= Date.now()) return json({ error: "End must be in the future" }, 400);
+        if (payload.start_at && payload.end_at && endMs <= startMs) return json({ error: "End must be after the start" }, 400);
+        const startIso = payload.start_at ? new Date(startMs).toISOString() : null;
+        const endIso = payload.end_at ? new Date(endMs).toISOString() : null;
+        let startApplied = !!startIso;
+        let note: string | null = null;
+        try {
+          await graph(`/${adset.external_id}`, { token: userToken, method: "POST", body: { ...(startIso ? { start_time: startIso } : {}), ...(endIso ? { end_time: endIso } : {}) } });
+        } catch (e) {
+          // Meta refuses to move the start of an ad set that has already started; the end is still applied.
+          if (!(startIso && endIso && isStartTimeLockedError(e))) throw e;
+          await graph(`/${adset.external_id}`, { token: userToken, method: "POST", body: { end_time: endIso } });
+          startApplied = false;
+          note = "Meta did not allow changing the start (the ad set has already started). The end date was applied.";
+        }
+        const update: Record<string, unknown> = { last_synced_at: new Date().toISOString() };
+        if (startApplied) update.start_at = startIso;
+        if (endIso) update.end_at = endIso;
+        await db.from("social_ad_sets").update(update).eq("id", adset.id);
+        return json({ success: true, start_at: startApplied ? startIso : null, end_at: endIso, note });
+      }
+      case "journey_set_budget": {
+        const { data: adset } = await db.from("social_ad_sets").select("id, external_id, campaign_id, end_at").eq("id", payload.ad_set_id).maybeSingle();
+        if (!adset?.external_id) return json({ error: "The ad set is not published on Meta" }, 409);
+        const { data: camp } = await db.from("social_campaigns").select("budget_amount, ad_account_id").eq("id", adset.campaign_id).maybeSingle();
+        if (Number(camp?.budget_amount) > 0) return json({ error: "This ad set's campaign controls the budget. Change the budget on the campaign instead." }, 409);
+        const adAccount = normalizeActId(camp?.ad_account_id || conn.default_ad_account_id);
+        const { data: accounts } = await db.from("social_ad_accounts").select("ad_account_id, currency").eq("connection_id", conn.id);
+        const currency = (accounts || []).find((a: { ad_account_id: string }) => normalizeActId(a.ad_account_id) === adAccount)?.currency;
+        if (String(currency || "").toUpperCase() !== "INR") return json({ error: `The journey budget is in rupees, but this ad account bills in ${currency || "an unknown currency"}` }, 409);
+        const type = String(payload.budget_type);
+        const amount = Number(payload.amount);
+        if (type !== "daily" && type !== "lifetime") return json({ error: "budget_type must be daily or lifetime" }, 400);
+        if (!Number.isFinite(amount) || amount <= 0) return json({ error: "The amount must be more than zero" }, 400);
+        if (type === "lifetime" && !(adset.end_at && Date.parse(adset.end_at) > Date.now())) return json({ error: "A lifetime budget needs the ad set to have an end date in the future" }, 409);
+        const minor = Math.round(amount * 100);
+        await graph(`/${adset.external_id}`, { token: userToken, method: "POST", body: type === "daily" ? { daily_budget: minor } : { lifetime_budget: minor } });
+        await db.from("social_ad_sets").update({ budget_type: type, budget_amount: amount, last_synced_at: new Date().toISOString() }).eq("id", adset.id);
+        return json({ success: true, budget_type: type, amount });
+      }
+      case "journey_ad_set_spend": {
+        const ids = Array.isArray(payload.ad_set_ids) ? payload.ad_set_ids.slice(0, 20).map(String) : [];
+        const spend: Record<string, number | null> = {};
+        if (ids.length) {
+          const { data: sets } = await db.from("social_ad_sets").select("id, external_id").in("id", ids);
+          for (const s of sets || []) {
+            if (!s.external_id) { spend[s.id] = null; continue; }
+            try {
+              const res = await graph(`/${s.external_id}/insights`, { token: userToken, params: { fields: "spend", date_preset: "maximum" } });
+              spend[s.id] = Number(res?.data?.[0]?.spend ?? 0);
+            } catch (_) { spend[s.id] = null; }
+          }
+        }
+        return json({ success: true, spend });
+      }
       case "resync_accounts": {
         return json({ success: true, note: "Reconnect via Facebook to refresh pages and ad accounts" });
       }

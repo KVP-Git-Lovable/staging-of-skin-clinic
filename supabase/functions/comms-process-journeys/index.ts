@@ -11,6 +11,10 @@ import { authenticateCronRequest } from "../_shared/cron-auth.ts";
 import { resolveAudience } from "../_shared/comms-audience.ts";
 import { computeNextRun } from "../_shared/comms-schedule.ts";
 import { sendWhatsAppTemplate, resolveTemplateVariables } from "../_shared/comms-whatsapp-send.ts";
+import { isExcluded, loadExcludedPatientIds, withoutExcluded } from "../_shared/comms-journey-exclusions.ts";
+import { hashedAudienceRow, singleUserUpload } from "../_shared/comms-meta-audience.ts";
+import { graph } from "../_shared/meta-graph.ts";
+import { decryptSecret } from "../_shared/meta-crypto.ts";
 import { phoneLast10, toE164IN } from "../_shared/comms-phone.ts";
 import {
   parseCanvas,
@@ -48,7 +52,8 @@ async function runScheduleSweep(admin: SupabaseClient) {
     const journey = schedule.comms_journeys as Row;
     if (journey?.status === "active") {
       try {
-        const { patients } = await resolveAudience(admin, journey.audience_config);
+        const resolved = await resolveAudience(admin, journey.audience_config);
+        const { kept: patients } = withoutExcluded(resolved.patients as (typeof resolved.patients[number] & { id: string })[], await loadExcludedPatientIds(admin, journey.id));
         if (patients.length) {
           const rows = patients.map((p) => ({ journey_id: journey.id, patient_id: p.id, next_action_at: new Date().toISOString() }));
           // Patients already enrolled (unique(journey_id, patient_id)) are silently skipped, not re-enrolled.
@@ -90,6 +95,20 @@ async function processMessageNode(admin: SupabaseClient, journeyId: string, node
 
   if (!phone) return fail("No usable phone number for this patient");
   if (!templateId) return fail("Message step has no template selected");
+
+  // Someone excluded from this journey after enrolling is not messaged.
+  if (await isExcluded(admin, journeyId, enrollment.patient_id)) {
+    await admin.from("comms_journey_message_log").upsert(
+      {
+        journey_id: journeyId, enrollment_id: enrollment.id, patient_id: enrollment.patient_id,
+        node_id: node.id, channel: "whatsapp", template_id: templateId,
+        status: "skipped", error_message: "Excluded from this journey", sent_at: new Date().toISOString(),
+      },
+      { onConflict: "enrollment_id,node_id,channel" },
+    );
+    await admin.from("comms_journey_enrollments").update({ status: "completed", next_action_at: null }).eq("id", enrollment.id);
+    return;
+  }
 
   // Last guard: someone may have opted out after they were enrolled. Nothing is sent to them.
   const key = phoneLast10(phone);
@@ -175,6 +194,57 @@ async function processDecisionNode(admin: SupabaseClient, canvas: CanvasData, no
   else await completeEnrollment(admin, enrollment.id);
 }
 
+/**
+ * Meta Ad step: adds the patient (hashed email and phone) to the audience linked to this step, then moves on.
+ * A failure is logged and never holds the patient up. Excluded and opted-out patients are never uploaded.
+ */
+async function processMetaAdNode(admin: SupabaseClient, journeyId: string, canvas: CanvasData, node: JourneyNode, enrollment: Row) {
+  const patient = enrollment.patients as Row | null;
+  const record = async (status: "sent" | "failed" | "skipped", message: string | null) => {
+    await admin.from("comms_journey_message_log").upsert(
+      {
+        journey_id: journeyId, enrollment_id: enrollment.id, patient_id: enrollment.patient_id,
+        node_id: node.id, channel: "meta_ad", status, error_message: message, sent_at: new Date().toISOString(),
+      },
+      { onConflict: "enrollment_id,node_id,channel" },
+    );
+  };
+
+  try {
+    const key = phoneLast10(patient?.phone_e164);
+    const { data: optedOut } = key
+      ? await admin.from("comms_whatsapp_opt_outs").select("phone_last10").eq("phone_last10", key).maybeSingle()
+      : { data: null };
+    if (await isExcluded(admin, journeyId, enrollment.patient_id)) await record("skipped", "Excluded from this journey");
+    else if (optedOut) await record("skipped", "Opted out of marketing messages");
+    else {
+      const { data: link } = await admin
+        .from("comms_journey_meta_ad_links")
+        .select("id, social_custom_audiences(external_id, status)")
+        .eq("journey_id", journeyId).eq("node_id", node.id).maybeSingle();
+      const audience = (link as Row | null)?.social_custom_audiences as Row | null;
+      const row = await hashedAudienceRow({ email: patient?.email, phone_e164: patient?.phone_e164 });
+      if (!link || !audience?.external_id || audience.status !== "ready") await record("failed", "No Meta audience is linked to this step");
+      else if (!row) await record("failed", "Patient has no usable phone or email");
+      else {
+        const { data: conn } = await admin.from("social_connections").select("access_token_enc").eq("platform", "meta").maybeSingle();
+        if (!conn?.access_token_enc) await record("failed", "Meta is not connected");
+        else {
+          await graph(`/${audience.external_id}/users`, { token: await decryptSecret(conn.access_token_enc), method: "POST", body: singleUserUpload(row) });
+          await record("sent", null);
+          await admin.rpc("comms_increment_meta_push", { p_link_id: (link as Row).id });
+        }
+      }
+    }
+  } catch (e) {
+    await record("failed", e instanceof Error ? e.message : String(e));
+  }
+
+  const next = nextNodeId(canvas, node.id);
+  if (next) await advanceTo(admin, enrollment.id, next);
+  else await completeEnrollment(admin, enrollment.id);
+}
+
 async function processEnrollment(admin: SupabaseClient, journeyId: string, canvas: CanvasData, enrollment: Row, supabaseUrl: string) {
   const node = nodeById(canvas, enrollment.current_node_id) ?? findEntry(canvas);
   if (!node) return completeEnrollment(admin, enrollment.id);
@@ -200,6 +270,8 @@ async function processEnrollment(admin: SupabaseClient, journeyId: string, canva
     }
     case "decision":
       return processDecisionNode(admin, canvas, node, enrollment);
+    case "meta_ad":
+      return processMetaAdNode(admin, journeyId, canvas, node, enrollment);
     case "exit":
     default:
       return completeEnrollment(admin, enrollment.id);
@@ -257,7 +329,7 @@ Deno.serve(async (req) => {
 
       const { data: enrollments } = await admin
         .from("comms_journey_enrollments")
-        .select("*, patients(id, first_name, last_name, phone, last_visit_date)")
+        .select("*, patients(id, first_name, last_name, phone, email, last_visit_date)")
         .eq("journey_id", journey.id)
         .eq("status", "active")
         .lte("next_action_at", new Date().toISOString())

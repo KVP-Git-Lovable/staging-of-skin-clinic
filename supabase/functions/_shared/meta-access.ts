@@ -14,4 +14,4 @@ export async function isAdminOrManager(staffId: string): Promise<boolean> {
 }
 
 /** Actions that publish, spend, delete or change the live Meta account. */
-export const PRIVILEGED_ACTION = /^(publish_|resume_|delete_|archive_|diagnostic_lifecycle_|register_ad_|refresh_custom_audience)|^(create_customer_list_audience|create_lead_form|disconnect)$/;
+export const PRIVILEGED_ACTION = /^(publish_|resume_|delete_|archive_|diagnostic_lifecycle_|register_ad_|refresh_custom_audience|journey_create_|journey_set_)|^(create_customer_list_audience|create_lead_form|disconnect)$/;

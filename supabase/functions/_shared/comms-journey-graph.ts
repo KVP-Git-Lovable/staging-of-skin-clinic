@@ -2,7 +2,7 @@
 // No imports on purpose: supabase/functions/_shared/comms-journey-graph.ts is a byte copy of this
 // file (a vitest parity test keeps them identical).
 
-export type JourneyNodeType = "entry" | "message" | "delay" | "decision" | "exit";
+export type JourneyNodeType = "entry" | "message" | "delay" | "decision" | "meta_ad" | "exit";
 export type DelayUnit = "minutes" | "hours" | "days";
 export type DecisionCondition = "wa_delivered" | "wa_read" | "wa_failed";
 
@@ -20,6 +20,18 @@ export interface JourneyNodeData {
   unit?: DelayUnit;
   // decision
   condition?: DecisionCondition;
+  // meta_ad: the ad set whose audience this step feeds, and optional changes to its dates and budget
+  ad_set_id?: string;
+  ad_set_name?: string;
+  campaign_name?: string;
+  audience_replace_confirmed?: boolean;
+  schedule_mode?: "follow_journey" | "custom" | "none";
+  ad_start_at?: string | null;
+  ad_end_at?: string | null;
+  budget_mode?: "none" | "share" | "custom";
+  budget_share_pct?: number | string | null;
+  budget_custom_amount?: number | string | null;
+  budget_custom_type?: "daily" | "lifetime";
   [key: string]: unknown;
 }
 
@@ -137,6 +149,12 @@ export function validateCanvas(canvas: CanvasData): string[] {
     if (!d.data.condition) errors.push(`"${d.data.label || "Decision"}" needs a condition`);
     if (!upstreamMessageNode(canvas, d.id)) errors.push(`"${d.data.label || "Decision"}" must follow a message step`);
   }
+  const adSteps = canvas.nodes.filter((n) => n.type === "meta_ad");
+  for (const a of adSteps) {
+    if (!a.data.ad_set_id) errors.push(`"${a.data.label || "Meta Ad"}" needs an ad set`);
+  }
+  const adSetIds = adSteps.map((a) => a.data.ad_set_id).filter(Boolean);
+  if (new Set(adSetIds).size !== adSetIds.length) errors.push("Two Meta Ad steps use the same ad set; each would replace the other's audience");
   if (hasCycle(canvas)) errors.push("The journey contains a loop; steps must flow forward");
   return errors;
 }

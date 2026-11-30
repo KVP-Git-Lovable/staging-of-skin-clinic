@@ -16,12 +16,13 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowLeft, Calendar, Clock, GitFork, Loader2, MessageCircle, Pause, Pencil, Play, Save, Send, Square } from "lucide-react";
+import { ArrowLeft, Calendar, Clock, GitFork, Loader2, Megaphone, MessageCircle, Pause, Pencil, Play, Save, Send, Square } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { ActivateJourneyDialog } from "@/components/communications/journey/ActivateJourneyDialog";
 import { JourneyDetailsDialog } from "@/components/communications/journey/JourneyDetailsDialog";
 import { JourneyMembersTab } from "@/components/communications/journey/JourneyMembersTab";
+import { JourneySettingsTab } from "@/components/communications/journey/JourneySettingsTab";
 import { JourneyScheduleDialog } from "@/components/communications/journey/JourneyScheduleDialog";
 import { JourneyCanvasContext, nodeTypes } from "@/components/communications/journey/JourneyNodes";
 import { NodePropertyPanel, type ApprovedTemplate } from "@/components/communications/journey/NodePropertyPanel";
@@ -32,6 +33,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { JourneyAnalyticsView } from "@/pages/communications/JourneyAnalytics";
 import { cn } from "@/lib/utils";
+import { useJourneyMeta } from "@/hooks/useJourneyMeta";
 import {
   parseCanvas,
   validateCanvas,
@@ -68,10 +70,11 @@ const ADDABLE: { type: Exclude<JourneyNodeType, "entry">; label: string; icon: t
   { type: "message", label: "WhatsApp message", icon: MessageCircle },
   { type: "delay", label: "Wait", icon: Clock },
   { type: "decision", label: "Decision", icon: GitFork },
+  { type: "meta_ad", label: "Meta Ad", icon: Megaphone },
   { type: "exit", label: "Exit", icon: Square },
 ];
 
-const TABS = ["canvas", "analytics", "members"] as const;
+const TABS = ["canvas", "settings", "analytics", "members"] as const;
 type JourneyTab = (typeof TABS)[number];
 
 function Canvas({ journey }: { journey: Journey }) {
@@ -128,6 +131,8 @@ function Canvas({ journey }: { journey: Journey }) {
   }, [journey.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const canvas = useMemo(() => fromRF(nodes, edges), [nodes, edges]);
+  // Meta data is only read for journeys that have a Meta Ad step.
+  const meta = useJourneyMeta(journey.id, canvas.nodes.some((n) => n.type === "meta_ad"));
   const problems = useMemo(() => validateCanvas(canvas), [canvas]);
   const selected = canvas.nodes.find((n) => n.id === selectedId) as JourneyNode | undefined;
 
@@ -178,10 +183,31 @@ function Canvas({ journey }: { journey: Journey }) {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const refreshMeta = () => {
+    qc.invalidateQueries({ queryKey: ["comms-journey-meta-links", journey.id] });
+    qc.invalidateQueries({ queryKey: ["comms-meta-ad-sets"] });
+  };
+
+  // Saves the canvas first, so Meta receives exactly what is on screen.
+  const applyMeta = useMutation({
+    mutationFn: async (nodeId: string) => {
+      if (dirty) await save.mutateAsync();
+      return invokeJourneyActions<{ warnings?: string[] }>({ action: "apply-meta-ad", journey_id: journey.id, node_id: nodeId });
+    },
+    onSuccess: (r) => {
+      if (r.warnings?.length) r.warnings.forEach((w) => toast.warning(w));
+      else toast.success("Applied on Meta");
+      refreshMeta();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const setStatus = useMutation({
-    mutationFn: (action: "pause" | "resume") => invokeJourneyActions({ action, journey_id: journey.id }),
-    onSuccess: (_r, action) => {
+    mutationFn: (action: "pause" | "resume") => invokeJourneyActions<{ warnings?: string[] }>({ action, journey_id: journey.id }),
+    onSuccess: (r, action) => {
       toast.success(action === "pause" ? "Journey paused" : "Journey resumed");
+      r.warnings?.forEach((w) => toast.warning(w));
+      refreshMeta();
       qc.invalidateQueries({ queryKey: ["comms-journey", journey.id] });
       qc.invalidateQueries({ queryKey: ["comms-journeys"] });
     },
@@ -247,10 +273,14 @@ function Canvas({ journey }: { journey: Journey }) {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="canvas">Canvas</TabsTrigger>
+          <TabsTrigger value="settings">Approval, Schedule &amp; Exclusions</TabsTrigger>
           <TabsTrigger value="analytics">Analytics</TabsTrigger>
           <TabsTrigger value="members">Members</TabsTrigger>
         </TabsList>
 
+        <TabsContent value="settings" className="mt-3">
+          <JourneySettingsTab journey={journey} unsaved={dirty} onSubmit={() => setShowSubmit(true)} onEditSchedule={() => setShowSchedule(true)} />
+        </TabsContent>
         <TabsContent value="analytics" className="mt-3">
           <JourneyAnalyticsView id={journey.id} embedded />
         </TabsContent>
@@ -270,7 +300,7 @@ function Canvas({ journey }: { journey: Journey }) {
             </div>
           )}
           <div className="h-[62vh] rounded-lg border bg-card">
-            <JourneyCanvasContext.Provider value={{ audienceText: audienceSummary(journey.audience_config), audienceConfig: journey.audience_config }}>
+            <JourneyCanvasContext.Provider value={{ audienceText: audienceSummary(journey.audience_config), audienceConfig: journey.audience_config, metaLinks: meta.links }}>
               <ReactFlow
                 nodes={nodes}
                 edges={edges}
@@ -301,7 +331,21 @@ function Canvas({ journey }: { journey: Journey }) {
           )}
         </div>
         {selected && (
-          <NodePropertyPanel node={selected} templates={templates} readOnly={locked} onChange={patchSelected} onDelete={deleteSelected} />
+          <NodePropertyPanel
+            node={selected}
+            templates={templates}
+            readOnly={locked}
+            onChange={patchSelected}
+            onDelete={deleteSelected}
+            meta={{
+              ...meta,
+              journey,
+              nodes: canvas.nodes,
+              // Only an approved journey's saved steps can change a live ad.
+              onApply: journey.approval_status === "approved" ? (id) => applyMeta.mutate(id) : undefined,
+              applying: applyMeta.isPending,
+            }}
+          />
         )}
       </div>
       )}

@@ -53,6 +53,7 @@ export function JourneyLogsDialog({
         .from("comms_journey_message_log")
         .select("id, patient_id, status, delivery_status, error_code, error_message, sent_at, twilio_message_sid, template:comms_whatsapp_templates(name, body), patient:patients(first_name, last_name, phone)")
         .eq("journey_id", journeyId)
+        .eq("channel", "whatsapp")
         .order("sent_at", { ascending: false })
         .limit(2000);
       if (error) throw error;

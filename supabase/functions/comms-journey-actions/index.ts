@@ -2,6 +2,9 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders, json, requireStaffId } from "../_shared/comms-auth.ts";
 import { resolveAudience, validateAudienceConfig } from "../_shared/comms-audience.ts";
 import { parseCanvas, validateCanvas, findEntry, nextNodeId } from "../_shared/comms-journey-graph.ts";
+import { loadExcludedPatientIds, withoutExcluded } from "../_shared/comms-journey-exclusions.ts";
+import { applyMetaSettings, metaActivationProblems, metaCaller, metaNodes, pauseJourneyAdSets, resumeJourneyAdSets } from "../_shared/comms-journey-meta.ts";
+import { isAdminOrManager } from "../_shared/meta-access.ts";
 
 const JOURNEYS = "comms_journeys";
 const APPROVER_ROLE = /admin|manager/i;
@@ -28,7 +31,14 @@ Deno.serve(async (req) => {
   try {
     if (action === "audience-preview") {
       const r = await resolveAudience(admin, body.audience_config);
-      const result: Record<string, unknown> = { per_segment: r.perSegment, total: r.total, without_phone: r.withoutPhone, opted_out: r.optedOut };
+      // When the preview is for a saved journey, its excluded patients are not counted.
+      if (body.journey_id) {
+        const { kept, removed } = withoutExcluded(r.patients as (typeof r.patients[number] & { id: string })[], await loadExcludedPatientIds(admin, String(body.journey_id)));
+        r.patients = kept;
+        r.total = kept.length;
+        Object.assign(r, { excluded: removed });
+      }
+      const result: Record<string, unknown> = { per_segment: r.perSegment, total: r.total, without_phone: r.withoutPhone, opted_out: r.optedOut, excluded: (r as { excluded?: number }).excluded ?? 0 };
       if (body.include_rows === true) {
         // Staff whose role is limited to their own records see counts only, never other patients' details.
         const { data: roleRow } = await admin.from("staff").select("user_roles_config(data_scope)").eq("id", me).maybeSingle();
@@ -118,7 +128,29 @@ Deno.serve(async (req) => {
       const firstStep = entry ? nextNodeId(canvas, entry.id) : null;
       if (!firstStep) return json({ error: "Connect the Audience step to the first step before activating" }, 409);
 
-      const { patients } = await resolveAudience(admin, journey.audience_config);
+      const resolved = await resolveAudience(admin, journey.audience_config);
+      const { kept: patients } = withoutExcluded(resolved.patients as (typeof resolved.patients[number] & { id: string })[], await loadExcludedPatientIds(admin, journey.id));
+
+      // Meta Ad steps change live ad sets, so everything is checked and set up before anyone is enrolled.
+      const adSteps = metaNodes(canvas.nodes);
+      const call = metaCaller(req.headers.get("Authorization") ?? "");
+      let metaWarnings: string[] = [];
+      if (adSteps.length) {
+        if (!(await isAdminOrManager(me))) return json({ error: "Only an admin or manager can activate a journey with Meta Ad steps" }, 403);
+        const { data: links } = await admin.from("comms_journey_meta_ad_links").select("node_id, ad_set_id").eq("journey_id", journey.id);
+        const { data: adSets } = await admin.from("social_ad_sets").select("id, end_at").in("id", adSteps.map((n) => String(n.data.ad_set_id ?? "")).filter(Boolean));
+        const ends = Object.fromEntries((adSets ?? []).map((a) => [a.id as string, a.end_at as string | null]));
+        const metaProblems = metaActivationProblems(journey, canvas.nodes, links ?? [], ends);
+        if (metaProblems.length) return json({ error: metaProblems[0], problems: metaProblems }, 409);
+        for (const node of adSteps) {
+          const r = await call("journey_create_audience", {
+            journey_id: journey.id, node_id: node.id, ad_set_id: node.data.ad_set_id,
+            name: `${journey.name} — ${node.data.ad_set_name || "Meta Ad"}`, replace_confirmed: node.data.audience_replace_confirmed === true,
+          });
+          if (!r.ok) return json({ error: `Meta: ${r.error}. The journey was not activated.` }, 409);
+        }
+        metaWarnings = await applyMetaSettings(admin, call, journey, canvas.nodes);
+      }
       if (patients.length) {
         const now = new Date().toISOString();
         const rows = patients.map((p) => ({ journey_id: journey.id, patient_id: p.id, current_node_id: firstStep, next_action_at: now }));
@@ -132,6 +164,7 @@ Deno.serve(async (req) => {
 
       const { error } = await admin.from(JOURNEYS).update({ status: "active" }).eq("id", journey.id);
       if (error) throw new Error(error.message);
+      if (adSteps.length) metaWarnings.push(...(await resumeJourneyAdSets(admin, call, journey.id)));
 
       // Run the first batch now instead of waiting for the next scheduled tick.
       const cronSecret = Deno.env.get("LOVABLE_CRON_SECRET");
@@ -142,7 +175,7 @@ Deno.serve(async (req) => {
         }).catch((e) => console.error("comms-journey-actions: could not trigger an immediate run", e instanceof Error ? e.message : e));
       }
 
-      return json({ ok: true, enrolled: patients.length });
+      return json({ ok: true, enrolled: patients.length, warnings: metaWarnings });
     }
 
     if (action === "pause" || action === "resume") {
@@ -156,7 +189,42 @@ Deno.serve(async (req) => {
         .update({ status: action === "pause" ? "paused" : "active" })
         .eq("id", journey.id);
       if (error) throw new Error(error.message);
-      return json({ ok: true });
+      let warnings: string[] = [];
+      if (metaNodes(parseCanvas(journey.canvas_data).nodes).length) {
+        const call = metaCaller(req.headers.get("Authorization") ?? "");
+        warnings = action === "pause" ? await pauseJourneyAdSets(admin, call, journey.id) : await resumeJourneyAdSets(admin, call, journey.id);
+      }
+      return json({ ok: true, warnings });
+    }
+
+    if (action === "apply-meta-ad") {
+      // Re-applies one already linked step's dates and budget ("Save and apply to Meta now").
+      if (!(await isAdminOrManager(me))) return json({ error: "Only an admin or manager can change ads" }, 403);
+      if (journey.approval_status !== "approved") return json({ error: "Approve the journey before applying changes to Meta" }, 409);
+      const node = metaNodes(parseCanvas(journey.canvas_data).nodes).find((n) => n.id === String(body.node_id ?? ""));
+      if (!node) return json({ error: "Save the journey first; this step was not found" }, 404);
+      const warnings = await applyMetaSettings(admin, metaCaller(req.headers.get("Authorization") ?? ""), journey, [node]);
+      return json({ ok: true, warnings });
+    }
+
+    if (action === "meta-spend") {
+      const { data: links } = await admin.from("comms_journey_meta_ad_links").select("id, ad_set_id, spend_amount, spend_synced_at").eq("journey_id", journey.id);
+      const list = links ?? [];
+      const stale = list.filter((l) => body.force === true || !l.spend_synced_at || Date.now() - Date.parse(l.spend_synced_at) > 5 * 60_000);
+      let warning: string | null = null;
+      if (stale.length) {
+        const r = await metaCaller(req.headers.get("Authorization") ?? "")("journey_ad_set_spend", { ad_set_ids: stale.map((l) => l.ad_set_id) });
+        if (!r.ok) warning = r.error;
+        else {
+          for (const l of stale) {
+            const value = (r.body.spend ?? {})[l.ad_set_id];
+            if (typeof value !== "number") continue;
+            await admin.from("comms_journey_meta_ad_links").update({ spend_amount: value, spend_synced_at: new Date().toISOString() }).eq("id", l.id);
+            l.spend_amount = value;
+          }
+        }
+      }
+      return json({ ok: true, spend_total: list.reduce((sum, l) => sum + (Number(l.spend_amount) || 0), 0), warning });
     }
 
     return json({ error: "Unknown action" }, 400);

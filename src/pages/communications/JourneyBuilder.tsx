@@ -119,7 +119,7 @@ export default function JourneyBuilder() {
     queryFn: async () => {
       const [enrolled, sent] = await Promise.all([
         supabase.from("comms_journey_enrollments").select("id", { count: "exact", head: true }).eq("status", "active"),
-        supabase.from("comms_journey_message_log").select("id", { count: "exact", head: true }).eq("status", "sent"),
+        supabase.from("comms_journey_message_log").select("id", { count: "exact", head: true }).eq("status", "sent").eq("channel", "whatsapp"),
       ]);
       return { enrolled: enrolled.count ?? 0, sent: sent.count ?? 0 };
     },

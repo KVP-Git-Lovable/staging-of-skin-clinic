@@ -1,7 +1,7 @@
 import { createContext, useContext, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { useQuery } from "@tanstack/react-query";
-import { Clock, Eye, GitFork, GitMerge, MessageCircle, Square, Users } from "lucide-react";
+import { Clock, Eye, GitFork, GitMerge, Megaphone, MessageCircle, Square, Users } from "lucide-react";
 import { AudiencePreviewDialog } from "@/components/communications/journey/AudiencePreviewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,12 @@ import { DECISION_LABELS, type JourneyNodeData } from "@/lib/comms/journeyGraph"
 import { invokeJourneyActions, type AudienceConfig } from "@/lib/comms/journeys";
 
 // Entry reads the audience from the journey row, so the canvas passes it down through context.
-export const JourneyCanvasContext = createContext<{ audienceText: string; audienceConfig: AudienceConfig | null }>({
+export const JourneyCanvasContext = createContext<{
+  audienceText: string;
+  audienceConfig: AudienceConfig | null;
+  /** Meta Ad steps already linked on Meta, by node id. */
+  metaLinks?: Record<string, { pushed_count: number; last_error: string | null }>;
+}>({
   audienceText: "—",
   audienceConfig: null,
 });
@@ -151,6 +156,23 @@ export function DecisionNode({ data, selected }: NodeProps) {
   );
 }
 
+export function MetaAdNode({ id, data, selected }: NodeProps) {
+  const d = data as JourneyNodeData;
+  const link = useContext(JourneyCanvasContext).metaLinks?.[id];
+  return (
+    <>
+      <Handle type="target" position={Position.Top} className={handleCls} />
+      <Shell selected={selected} tone="bg-primary/10 text-primary" icon={Megaphone} title={d.label || "Meta Ad"}>
+        {d.ad_set_id ? <p className="truncate font-medium text-foreground">{d.ad_set_name || "Ad set"}</p> : <p className="text-destructive">Choose an ad set</p>}
+        {link && <p>{link.pushed_count} added to audience</p>}
+        {link?.last_error && <p className="line-clamp-2 text-destructive">{link.last_error}</p>}
+        {d.ad_set_id && !link && !d.audience_replace_confirmed && <p className="text-warning">Needs confirmation before activating</p>}
+      </Shell>
+      <Handle type="source" position={Position.Bottom} className={handleCls} />
+    </>
+  );
+}
+
 export function ExitNode({ selected }: NodeProps) {
   return (
     <>
@@ -165,5 +187,6 @@ export const nodeTypes = {
   message: MessageNode,
   delay: DelayNode,
   decision: DecisionNode,
+  meta_ad: MetaAdNode,
   exit: ExitNode,
 };

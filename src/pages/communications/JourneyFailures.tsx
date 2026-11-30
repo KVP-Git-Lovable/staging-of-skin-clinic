@@ -46,6 +46,7 @@ export default function JourneyFailures() {
         .from("comms_journey_message_log")
         .select("id, patient_id, status, delivery_status, error_code, error_message, sent_at, patient:patients(first_name, last_name, phone)")
         .eq("journey_id", id!)
+        .eq("channel", "whatsapp")
         .order("sent_at", { ascending: false })
         .limit(5000);
       if (error) throw error;

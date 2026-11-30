@@ -1,3 +1,4 @@
+import { MetaAdPanel, type MetaPanelContext } from "@/components/communications/journey/MetaAdPanel";
 import { Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,12 +31,15 @@ export function NodePropertyPanel({
   readOnly,
   onChange,
   onDelete,
+  meta,
 }: {
   node: JourneyNode;
   templates: ApprovedTemplate[];
   readOnly: boolean;
   onChange: (data: Partial<JourneyNodeData>) => void;
   onDelete: () => void;
+  /** Needed only by the Meta Ad step. */
+  meta?: MetaPanelContext;
 }) {
   const d = node.data;
   const placeholders = d.template_body ? Array.from(new Set(Array.from(d.template_body.matchAll(/\{\{(\d+)\}\}/g)).map((m) => m[1]))) : [];
@@ -157,6 +161,8 @@ export function NodePropertyPanel({
             </p>
           </div>
         )}
+
+        {node.type === "meta_ad" && meta && <MetaAdPanel node={node} readOnly={readOnly} onChange={onChange} meta={meta} />}
 
         {node.type === "exit" && <p className="text-sm text-muted-foreground">Patients reaching this step finish the journey.</p>}
       </CardContent>

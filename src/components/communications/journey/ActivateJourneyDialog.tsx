@@ -9,7 +9,7 @@ import { audienceSummary, invokeJourneyActions, type Journey } from "@/lib/comms
 import { summarizeSchedule } from "@/lib/comms/schedule";
 import { JOURNEY_SCHEDULER_ENABLED, JOURNEY_SCHEDULER_OFF_NOTICE } from "@/lib/comms/journeyScheduler";
 
-type Preview = { total: number; without_phone: number; opted_out?: number };
+type Preview = { total: number; without_phone: number; opted_out?: number; excluded?: number };
 
 export function ActivateJourneyDialog({
   journey,
@@ -26,15 +26,16 @@ export function ActivateJourneyDialog({
     setPreview(null);
     setPreviewError(null);
     if (!journey) return;
-    invokeJourneyActions<Preview>({ action: "audience-preview", audience_config: journey.audience_config })
+    invokeJourneyActions<Preview>({ action: "audience-preview", audience_config: journey.audience_config, journey_id: journey.id })
       .then(setPreview)
       .catch((e: Error) => setPreviewError(e.message));
   }, [journey]);
 
   const activate = useMutation({
-    mutationFn: () => invokeJourneyActions<{ enrolled?: number }>({ action: "activate", journey_id: journey!.id }),
+    mutationFn: () => invokeJourneyActions<{ enrolled?: number; warnings?: string[] }>({ action: "activate", journey_id: journey!.id }),
     onSuccess: (r) => {
       toast.success(r.enrolled !== undefined ? `Journey activated — ${r.enrolled} patients enrolled` : "Journey activated");
+      r.warnings?.forEach((w) => toast.warning(w));
       qc.invalidateQueries({ queryKey: ["comms-journeys"] });
       qc.invalidateQueries({ queryKey: ["comms-journey", journey?.id] });
       qc.invalidateQueries({ queryKey: ["comms-journey-stats"] });
@@ -45,6 +46,7 @@ export function ActivateJourneyDialog({
 
   const messages = journey ? parseCanvas(journey.canvas_data).nodes.filter((n) => n.type === "message") : [];
   const marketing = messages.some((m) => m.data.template_category === "MARKETING");
+  const adSteps = journey ? parseCanvas(journey.canvas_data).nodes.filter((n) => n.type === "meta_ad") : [];
 
   return (
     <AlertDialog open={!!journey} onOpenChange={onOpenChange}>
@@ -61,9 +63,16 @@ export function ActivateJourneyDialog({
               </p>
               <p>Audience: {audienceSummary(journey?.audience_config ?? null)}</p>
               <p className="font-medium text-foreground">
-                {previewError ? previewError : preview ? `${preview.total} patient${preview.total === 1 ? "" : "s"} will be enrolled${preview.opted_out ? ` (${preview.opted_out} skipped: opted out)` : ""}` : "Counting audience…"}
+                {previewError ? previewError : preview ? `${preview.total} patient${preview.total === 1 ? "" : "s"} will be enrolled${preview.opted_out ? ` (${preview.opted_out} skipped: opted out)` : ""}${preview.excluded ? ` (${preview.excluded} excluded from this journey)` : ""}` : "Counting audience…"}
               </p>
               <p>{messages.length} WhatsApp template step{messages.length === 1 ? "" : "s"}.</p>
+              {adSteps.length > 0 && (
+                <p className="rounded-md bg-warning/10 p-2 text-warning">
+                  This journey has {adSteps.length} Meta Ad step{adSteps.length === 1 ? "" : "s"}. Activating replaces the audience on{" "}
+                  {adSteps.map((n) => n.data.ad_set_name || "the chosen ad set").join(", ")}, applies any ad dates and budget chosen on the step,
+                  and uploads each patient who reaches it (hashed phone and email) to Meta. This affects live ad spend. Admins and managers only.
+                </p>
+              )}
               {!JOURNEY_SCHEDULER_ENABLED && (
                 <p className="flex gap-2 rounded-md bg-warning/10 p-2 text-warning">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
