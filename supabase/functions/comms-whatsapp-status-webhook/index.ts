@@ -7,7 +7,7 @@
 // for the booking bot, unrelated).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/comms-auth.ts";
-import { parseCanvas, nextNodeId } from "../_shared/comms-journey-graph.ts";
+import { parseCanvas, nextNodeId, failureBranchFollows } from "../_shared/comms-journey-graph.ts";
 
 const TERMINAL_SUCCESS = new Set(["sent", "delivered", "read"]);
 const TERMINAL_FAILURE = new Set(["failed", "undelivered"]);
@@ -66,7 +66,17 @@ Deno.serve(async (req) => {
       await admin.from("comms_journey_enrollments").update({ status: "completed" }).eq("id", enrollment.id);
     }
   } else if (TERMINAL_FAILURE.has(messageStatus)) {
-    await admin.from("comms_journey_enrollments").update({ status: "failed" }).eq("id", enrollment.id);
+    const { data: journey } = await admin.from("comms_journeys").select("canvas_data").eq("id", log.journey_id).maybeSingle();
+    const canvas = parseCanvas(journey?.canvas_data);
+    // A failed send ends the journey, unless the next step is a Message Response asking about that failure.
+    if (failureBranchFollows(canvas, log.node_id)) {
+      await admin
+        .from("comms_journey_enrollments")
+        .update({ status: "active", current_node_id: nextNodeId(canvas, log.node_id), next_action_at: new Date().toISOString() })
+        .eq("id", enrollment.id);
+    } else {
+      await admin.from("comms_journey_enrollments").update({ status: "failed" }).eq("id", enrollment.id);
+    }
   }
   // Any other status (queued/sending) just updates the log and waits for the next callback.
 

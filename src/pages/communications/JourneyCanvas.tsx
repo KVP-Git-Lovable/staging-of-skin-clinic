@@ -16,7 +16,7 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowLeft, Calendar, Clock, GitFork, Loader2, Megaphone, MessageCircle, Pause, Pencil, Play, Save, Send, Square } from "lucide-react";
+import { ArrowLeft, Calendar, Clock, GitFork, Loader2, Megaphone, MessageCircle, MessageSquareReply, Pause, Pencil, Play, Save, Send, Square, Tag, Users } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { ActivateJourneyDialog } from "@/components/communications/journey/ActivateJourneyDialog";
@@ -66,13 +66,23 @@ const fromRF = (nodes: RFNode[], edges: Edge[]): CanvasData => ({
   edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? null })),
 });
 
-const ADDABLE: { type: Exclude<JourneyNodeType, "entry">; label: string; icon: typeof Clock }[] = [
-  { type: "message", label: "WhatsApp message", icon: MessageCircle },
-  { type: "delay", label: "Wait", icon: Clock },
+// A toolbar entry with no type is shown greyed out, with the reason as its tooltip.
+const TOOLBAR: { type?: Exclude<JourneyNodeType, "entry">; label: string; icon: typeof Clock; why?: string }[] = [
+  { label: "Entry", icon: Users, why: "Every journey has exactly one Entry step, already on the canvas" },
+  { type: "message", label: "Message", icon: MessageCircle },
+  { type: "delay", label: "Delay", icon: Clock },
   { type: "decision", label: "Decision", icon: GitFork },
+  { type: "message_response", label: "Message Response", icon: MessageSquareReply },
+  { label: "Mailchimp Tag", icon: Tag, why: "Coming soon" },
   { type: "meta_ad", label: "Meta Ad", icon: Megaphone },
   { type: "exit", label: "Exit", icon: Square },
 ];
+
+/** Starting settings of a newly added step. */
+const NEW_STEP: Partial<Record<JourneyNodeType, JourneyNodeData>> = {
+  delay: { duration: 1, unit: "days" },
+  message_response: { response_condition: "read", wait_value: 1, wait_unit: "hours" },
+};
 
 const TABS = ["canvas", "settings", "analytics", "members"] as const;
 type JourneyTab = (typeof TABS)[number];
@@ -151,7 +161,7 @@ function Canvas({ journey }: { journey: Journey }) {
   const addNode = (type: Exclude<JourneyNodeType, "entry">) => {
     const last = nodes[nodes.length - 1];
     const id = `${type}_${Date.now().toString(36)}`;
-    const data: JourneyNodeData = type === "delay" ? { duration: 1, unit: "days" } : {};
+    const data: JourneyNodeData = { ...(NEW_STEP[type] ?? {}) };
     setNodes((ns) => [...ns, { id, type, position: { x: last ? last.position.x : 0, y: last ? last.position.y + 150 : 0 }, data }]);
     setSelectedId(id);
     touch();
@@ -294,8 +304,11 @@ function Canvas({ journey }: { journey: Journey }) {
         <div className="min-w-0 flex-1 space-y-2">
           {!locked && (
             <div className="flex flex-wrap items-center gap-2">
-              {ADDABLE.map(({ type, label, icon: Icon }) => (
-                <Button key={type} size="sm" variant="outline" onClick={() => addNode(type)}><Icon className="mr-1.5 h-4 w-4" /> {label}</Button>
+              {TOOLBAR.map(({ type, label, icon: Icon, why }) => (
+                // The wrapper carries the tooltip: a disabled button does not receive the pointer.
+                <span key={label} title={why}>
+                  <Button size="sm" variant="outline" disabled={!type} onClick={() => type && addNode(type)}><Icon className="mr-1.5 h-4 w-4" /> {label}</Button>
+                </span>
               ))}
             </div>
           )}
@@ -334,6 +347,8 @@ function Canvas({ journey }: { journey: Journey }) {
           <NodePropertyPanel
             node={selected}
             templates={templates}
+            canvas={canvas}
+            journeyId={journey.id}
             readOnly={locked}
             onChange={patchSelected}
             onDelete={deleteSelected}

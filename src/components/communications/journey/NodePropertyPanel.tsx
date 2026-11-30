@@ -1,4 +1,5 @@
 import { MetaAdPanel, type MetaPanelContext } from "@/components/communications/journey/MetaAdPanel";
+import { MessageResponsePanel } from "@/components/communications/journey/MessageResponsePanel";
 import { Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,8 @@ import {
   type DelayUnit,
   type JourneyNode,
   type JourneyNodeData,
+  type CanvasData,
+  type JourneyNodeType,
 } from "@/lib/comms/journeyGraph";
 import { VARIABLE_GROUPS } from "@/lib/comms/templateVariables";
 
@@ -25,6 +28,10 @@ export interface ApprovedTemplate {
 
 const allTokens = VARIABLE_GROUPS.flatMap((g) => g.variables);
 
+const NODE_TITLES: Record<JourneyNodeType, string> = {
+  entry: "Entry", message: "Message", delay: "Delay", decision: "Decision", message_response: "Message Response", meta_ad: "Meta Ad", exit: "Exit",
+};
+
 export function NodePropertyPanel({
   node,
   templates,
@@ -32,6 +39,8 @@ export function NodePropertyPanel({
   onChange,
   onDelete,
   meta,
+  canvas,
+  journeyId,
 }: {
   node: JourneyNode;
   templates: ApprovedTemplate[];
@@ -40,6 +49,9 @@ export function NodePropertyPanel({
   onDelete: () => void;
   /** Needed only by the Meta Ad step. */
   meta?: MetaPanelContext;
+  /** Needed only by the Message Response step, to list the messages before it. */
+  canvas?: CanvasData;
+  journeyId?: string;
 }) {
   const d = node.data;
   const placeholders = d.template_body ? Array.from(new Set(Array.from(d.template_body.matchAll(/\{\{(\d+)\}\}/g)).map((m) => m[1]))) : [];
@@ -59,7 +71,7 @@ export function NodePropertyPanel({
   return (
     <Card className="w-full lg:w-80">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
-        <CardTitle className="text-base capitalize">{node.type} step</CardTitle>
+        <CardTitle className="text-base">{NODE_TITLES[node.type]} step</CardTitle>
         {node.type !== "entry" && !readOnly && (
           <Button variant="ghost" size="icon" className="text-destructive" title="Delete step" onClick={onDelete}>
             <Trash2 className="h-4 w-4" />
@@ -157,10 +169,12 @@ export function NodePropertyPanel({
               </SelectContent>
             </Select>
             <p className="mt-1 text-xs text-muted-foreground">
-              Put a Wait step before this so delivery and read receipts have time to arrive. Connect the Yes and No outputs to the next steps.
+              Put a Delay step before this so delivery and read receipts have time to arrive. Connect the Yes and No outputs to the next steps.
             </p>
           </div>
         )}
+
+        {node.type === "message_response" && canvas && <MessageResponsePanel node={node} canvas={canvas} journeyId={journeyId} readOnly={readOnly} onChange={onChange} />}
 
         {node.type === "meta_ad" && meta && <MetaAdPanel node={node} readOnly={readOnly} onChange={onChange} meta={meta} />}
 

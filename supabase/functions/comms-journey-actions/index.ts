@@ -5,6 +5,8 @@ import { parseCanvas, validateCanvas, findEntry, nextNodeId } from "../_shared/c
 import { loadExcludedPatientIds, withoutExcluded } from "../_shared/comms-journey-exclusions.ts";
 import { applyMetaSettings, metaActivationProblems, metaCaller, metaNodes, pauseJourneyAdSets, resumeJourneyAdSets } from "../_shared/comms-journey-meta.ts";
 import { isAdminOrManager } from "../_shared/meta-access.ts";
+import { loadPriorEnrollments, selectForEnrollment } from "../_shared/comms-enrollment.ts";
+import { computeNextRun } from "../_shared/comms-schedule.ts";
 
 const JOURNEYS = "comms_journeys";
 const APPROVER_ROLE = /admin|manager/i;
@@ -129,7 +131,13 @@ Deno.serve(async (req) => {
       if (!firstStep) return json({ error: "Connect the Audience step to the first step before activating" }, 409);
 
       const resolved = await resolveAudience(admin, journey.audience_config);
-      const { kept: patients } = withoutExcluded(resolved.patients as (typeof resolved.patients[number] & { id: string })[], await loadExcludedPatientIds(admin, journey.id));
+      const { kept } = withoutExcluded(resolved.patients as (typeof resolved.patients[number] & { id: string })[], await loadExcludedPatientIds(admin, journey.id));
+      // A scheduled journey takes nobody in now: its first scheduled run does, with that day's audience.
+      const { data: schedule } = await admin.from("comms_journey_schedules").select("*").eq("journey_id", journey.id).maybeSingle();
+      const firstRun = schedule ? computeNextRun(schedule, new Date()) : null;
+      const { patients, entryKey } = schedule
+        ? { patients: [] as typeof kept, entryKey: "" }
+        : selectForEnrollment(kept, await loadPriorEnrollments(admin, journey.id), journey.reentry);
 
       // Meta Ad steps change live ad sets, so everything is checked and set up before anyone is enrolled.
       const adSteps = metaNodes(canvas.nodes);
@@ -153,15 +161,20 @@ Deno.serve(async (req) => {
       }
       if (patients.length) {
         const now = new Date().toISOString();
-        const rows = patients.map((p) => ({ journey_id: journey.id, patient_id: p.id, current_node_id: firstStep, next_action_at: now }));
+        const rows = patients.map((p) => ({ journey_id: journey.id, patient_id: p.id, entry_key: entryKey, current_node_id: firstStep, next_action_at: now }));
         // A patient already enrolled from a previous activation (unique(journey_id, patient_id))
         // is left exactly where they are, not restarted.
         const { error: enrollErr } = await admin
           .from("comms_journey_enrollments")
-          .upsert(rows, { onConflict: "journey_id,patient_id", ignoreDuplicates: true });
+          .upsert(rows, { onConflict: "journey_id,patient_id,entry_key", ignoreDuplicates: true });
         if (enrollErr) throw new Error(enrollErr.message);
       }
 
+      // Set the next run from now: a time worked out when the schedule was saved may already have passed.
+      if (schedule) {
+        const { error: scheduleError } = await admin.from("comms_journey_schedules").update({ next_run_at: firstRun?.toISOString() ?? null }).eq("journey_id", journey.id);
+        if (scheduleError) throw new Error(scheduleError.message);
+      }
       const { error } = await admin.from(JOURNEYS).update({ status: "active" }).eq("id", journey.id);
       if (error) throw new Error(error.message);
       if (adSteps.length) metaWarnings.push(...(await resumeJourneyAdSets(admin, call, journey.id)));
@@ -175,7 +188,7 @@ Deno.serve(async (req) => {
         }).catch((e) => console.error("comms-journey-actions: could not trigger an immediate run", e instanceof Error ? e.message : e));
       }
 
-      return json({ ok: true, enrolled: patients.length, warnings: metaWarnings });
+      return json({ ok: true, enrolled: patients.length, scheduled: !!schedule, next_run_at: firstRun?.toISOString() ?? null, warnings: metaWarnings });
     }
 
     if (action === "pause" || action === "resume") {

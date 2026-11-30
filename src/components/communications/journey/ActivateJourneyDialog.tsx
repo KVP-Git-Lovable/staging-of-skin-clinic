@@ -32,9 +32,9 @@ export function ActivateJourneyDialog({
   }, [journey]);
 
   const activate = useMutation({
-    mutationFn: () => invokeJourneyActions<{ enrolled?: number; warnings?: string[] }>({ action: "activate", journey_id: journey!.id }),
+    mutationFn: () => invokeJourneyActions<{ enrolled?: number; scheduled?: boolean; warnings?: string[] }>({ action: "activate", journey_id: journey!.id }),
     onSuccess: (r) => {
-      toast.success(r.enrolled !== undefined ? `Journey activated — ${r.enrolled} patients enrolled` : "Journey activated");
+      toast.success(r.scheduled ? "Journey activated — patients are enrolled at each scheduled run" : r.enrolled !== undefined ? `Journey activated — ${r.enrolled} patients enrolled` : "Journey activated");
       r.warnings?.forEach((w) => toast.warning(w));
       qc.invalidateQueries({ queryKey: ["comms-journeys"] });
       qc.invalidateQueries({ queryKey: ["comms-journey", journey?.id] });
@@ -56,14 +56,15 @@ export function ActivateJourneyDialog({
           <AlertDialogDescription asChild>
             <div className="space-y-2 text-sm">
               <p>
-                {JOURNEY_SCHEDULER_ENABLED
-                  ? "Activating enrolls the audience and starts sending real WhatsApp messages"
-                  : "Activating enrolls the audience"}
-                {journey?.schedule ? ` according to the schedule (${summarizeSchedule(journey.schedule)}).` : " right away."}
+                {journey?.schedule
+                  ? `Nobody is enrolled yet. Each scheduled run (${summarizeSchedule(journey.schedule)}) enrolls whoever matches on that day${JOURNEY_SCHEDULER_ENABLED ? " and sends them real WhatsApp messages." : "."}`
+                  : JOURNEY_SCHEDULER_ENABLED
+                    ? "Activating enrolls the audience and starts sending real WhatsApp messages right away."
+                    : "Activating enrolls the audience right away."}
               </p>
               <p>Audience: {audienceSummary(journey?.audience_config ?? null)}</p>
               <p className="font-medium text-foreground">
-                {previewError ? previewError : preview ? `${preview.total} patient${preview.total === 1 ? "" : "s"} will be enrolled${preview.opted_out ? ` (${preview.opted_out} skipped: opted out)` : ""}${preview.excluded ? ` (${preview.excluded} excluded from this journey)` : ""}` : "Counting audience…"}
+                {previewError ? previewError : preview ? `${preview.total} patient${preview.total === 1 ? "" : "s"} ${journey?.schedule ? "match today" : "will be enrolled"}${preview.opted_out ? ` (${preview.opted_out} skipped: opted out)` : ""}${preview.excluded ? ` (${preview.excluded} excluded from this journey)` : ""}` : "Counting audience…"}
               </p>
               <p>{messages.length} WhatsApp template step{messages.length === 1 ? "" : "s"}.</p>
               {adSteps.length > 0 && (

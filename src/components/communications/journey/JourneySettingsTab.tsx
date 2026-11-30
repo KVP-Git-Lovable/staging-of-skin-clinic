@@ -12,8 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_AGENT_SETTINGS } from "@/lib/comms/agent";
+import { movingPeriods } from "@/lib/comms/audiencePeriod";
 import { fromDateTimeLocal, toDateTimeLocal } from "@/lib/comms/dateTimeLocal";
 import { approvalBadgeClass, approvalLabel, invokeJourneyActions, type Journey } from "@/lib/comms/journeys";
 import { formatIst, summarizeSchedule } from "@/lib/comms/schedule";
@@ -167,6 +169,79 @@ function CampaignCard({ journey }: { journey: Journey }) {
         <Button size="sm" disabled={locked || !changed || !!problem || save.isPending} onClick={() => save.mutate()}>
           {save.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />} Save
         </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+/* ------------------------------- audience ------------------------------- */
+
+/** Who matches today, the moving date window of the audience views, and whether people can enter again. */
+function AudienceCard({ journey }: { journey: Journey }) {
+  const refresh = useRefreshJourney(journey.id);
+  const segments = journey.audience_config?.segments ?? [];
+  const viewIds = segments.map((s) => s.list_view_id);
+
+  const { data: today, error: todayError } = useQuery({
+    queryKey: ["comms-journey-audience-today", journey.id, viewIds],
+    enabled: segments.length > 0,
+    queryFn: () => invokeJourneyActions<{ total: number; excluded?: number; opted_out?: number }>({ action: "audience-preview", audience_config: journey.audience_config, journey_id: journey.id }),
+  });
+  const { data: periods = [] } = useQuery({
+    queryKey: ["comms-journey-audience-periods", viewIds],
+    enabled: viewIds.length > 0,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("list_views").select("id, name, filters").in("id", viewIds);
+      if (error) throw error;
+      return (data ?? []).flatMap((v) => {
+        const f = v.filters as unknown;
+        const conditions = Array.isArray(f) ? f : ((f as { conditions?: unknown[] } | null)?.conditions ?? []);
+        return movingPeriods(conditions as Parameters<typeof movingPeriods>[0]).map((p) => `${v.name} — ${p}`);
+      });
+    },
+  });
+
+  const reentry = journey.reentry ?? "never";
+  const locked = journey.status === "active" || journey.approval_status === "pending";
+  const save = useMutation({
+    mutationFn: async (value: string) => {
+      const { data, error } = await supabase.from("comms_journeys").update({ reentry: value }).eq("id", journey.id).select("id");
+      if (error) throw error;
+      if (!data?.length) throw new Error("Only the journey's creator or a full-access user can change this");
+    },
+    onSuccess: () => {
+      toast.success(journey.approval_status === "approved" ? "Saved — this journey needs approval again" : "Saved");
+      refresh();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  return (
+    <Card>
+      <CardHeader className="pb-3"><CardTitle className="text-base">Audience today</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {segments.length === 0 ? (
+          <p className="text-muted-foreground">No audience chosen yet. Use Edit on the journey.</p>
+        ) : todayError ? (
+          <p className="text-destructive">Could not count the audience: {(todayError as Error).message}</p>
+        ) : (
+          <p>
+            <span className="text-lg font-semibold tabular-nums">{today ? today.total : "…"}</span> patient{today?.total === 1 ? "" : "s"} match today
+            {today?.excluded ? `, ${today.excluded} excluded` : ""}{today?.opted_out ? `, ${today.opted_out} opted out` : ""}.
+          </p>
+        )}
+        {periods.map((p) => <p key={p} className="text-xs text-muted-foreground">{p}</p>)}
+        {journey.schedule && <p className="text-xs text-muted-foreground">Each scheduled run takes in whoever matches on that day. Activating does not enrol anyone straight away.</p>}
+        <div>
+          <Label>Patients can enter again</Label>
+          <Select value={reentry} disabled={locked || save.isPending} onValueChange={(v) => save.mutate(v)}>
+            <SelectTrigger className="mt-1 sm:w-56" aria-label="Patients can enter again"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="never">Never (once only)</SelectItem>
+              <SelectItem value="yearly">Once a year (for example birthdays)</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       </CardContent>
     </Card>
   );
@@ -382,6 +457,7 @@ export function JourneySettingsTab({
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <ApprovalCard journey={journey} unsaved={unsaved} onSubmit={onSubmit} />
       <ScheduleCard journey={journey} onEdit={onEditSchedule} />
+      <AudienceCard journey={journey} />
       <ExclusionsCard journeyId={journey.id} />
       <CampaignCard journey={journey} />
       <CostCard journey={journey} />

@@ -2,6 +2,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { applyFilters, type FilterCondition } from "./list-view-engine.ts";
 import { PATIENT_FIELDS, rawValue } from "./patient-view-fields.ts";
 import { phoneLast10, toE164IN } from "./comms-phone.ts";
+import { clinicNow } from "./comms-enrollment.ts";
 
 export type Combinator = "union" | "intersection" | "difference";
 export type Segment = { key: "A" | "B"; label: string; list_view_id: string; entity_type: "patients" };
@@ -86,7 +87,8 @@ export async function resolvePatientSet(admin: SupabaseClient, rawConfig: unknow
         ? view.filters.conditions
         : [];
     const match = view.filter_match === "any" ? "any" : "all";
-    const matched = applyFilters(patients, { match, conditions }, PATIENT_FIELDS, rawValue);
+    // "Today", "this month" and the like follow the clinic's calendar (IST), not the server's.
+    const matched = applyFilters(patients, { match, conditions }, PATIENT_FIELDS, rawValue, clinicNow());
     sets[seg.key] = new Set(matched.map((p) => p.id as string));
   }
 

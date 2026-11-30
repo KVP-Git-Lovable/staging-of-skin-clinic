@@ -13,6 +13,8 @@ import { computeNextRun } from "../_shared/comms-schedule.ts";
 import { sendWhatsAppTemplate, resolveTemplateVariables } from "../_shared/comms-whatsapp-send.ts";
 import { isExcluded, loadExcludedPatientIds, withoutExcluded } from "../_shared/comms-journey-exclusions.ts";
 import { hashedAudienceRow, singleUserUpload } from "../_shared/comms-meta-audience.ts";
+import { decideResponse } from "../_shared/comms-message-response.ts";
+import { loadPriorEnrollments, selectForEnrollment } from "../_shared/comms-enrollment.ts";
 import { graph } from "../_shared/meta-graph.ts";
 import { decryptSecret } from "../_shared/meta-crypto.ts";
 import { phoneLast10, toE164IN } from "../_shared/comms-phone.ts";
@@ -22,6 +24,8 @@ import {
   findEntry,
   nextNodeId,
   upstreamMessageNode,
+  responseTarget,
+  failureBranchFollows,
   DELAY_UNIT_MS,
   type CanvasData,
   type JourneyNode,
@@ -44,7 +48,7 @@ type Row = Record<string, any>;
 async function runScheduleSweep(admin: SupabaseClient) {
   const { data: due } = await admin
     .from("comms_journey_schedules")
-    .select("*, comms_journeys!inner(id, status, audience_config)")
+    .select("*, comms_journeys!inner(id, status, audience_config, reentry)")
     .lte("next_run_at", new Date().toISOString())
     .not("next_run_at", "is", null);
 
@@ -53,11 +57,14 @@ async function runScheduleSweep(admin: SupabaseClient) {
     if (journey?.status === "active") {
       try {
         const resolved = await resolveAudience(admin, journey.audience_config);
-        const { kept: patients } = withoutExcluded(resolved.patients as (typeof resolved.patients[number] & { id: string })[], await loadExcludedPatientIds(admin, journey.id));
+        const { kept } = withoutExcluded(resolved.patients as (typeof resolved.patients[number] & { id: string })[], await loadExcludedPatientIds(admin, journey.id));
+        // Who may enter again depends on the journey: never (default) or once a year.
+        const { patients, entryKey } = selectForEnrollment(kept, await loadPriorEnrollments(admin, journey.id), journey.reentry);
         if (patients.length) {
-          const rows = patients.map((p) => ({ journey_id: journey.id, patient_id: p.id, next_action_at: new Date().toISOString() }));
-          // Patients already enrolled (unique(journey_id, patient_id)) are silently skipped, not re-enrolled.
-          await admin.from("comms_journey_enrollments").upsert(rows, { onConflict: "journey_id,patient_id", ignoreDuplicates: true });
+          const rows = patients.map((p) => ({ journey_id: journey.id, patient_id: p.id, entry_key: entryKey, next_action_at: new Date().toISOString() }));
+          // unique(journey_id, patient_id, entry_key): a second run at the same moment adds nobody twice.
+          const { error: enrollError } = await admin.from("comms_journey_enrollments").upsert(rows, { onConflict: "journey_id,patient_id,entry_key", ignoreDuplicates: true });
+          if (enrollError) throw new Error(enrollError.message);
         }
       } catch (e) {
         console.error("comms-process-journeys: schedule sweep failed for journey", journey?.id, e instanceof Error ? e.message : e);
@@ -76,7 +83,7 @@ async function advanceTo(admin: SupabaseClient, enrollmentId: string, nodeId: st
   await admin.from("comms_journey_enrollments").update({ current_node_id: nodeId, next_action_at: new Date().toISOString() }).eq("id", enrollmentId);
 }
 
-async function processMessageNode(admin: SupabaseClient, journeyId: string, node: JourneyNode, enrollment: Row, supabaseUrl: string) {
+async function processMessageNode(admin: SupabaseClient, journeyId: string, canvas: CanvasData, node: JourneyNode, enrollment: Row, supabaseUrl: string) {
   const patient = enrollment.patients as Row | null;
   const phone = patient?.phone_e164 as string | undefined;
   const templateId = node.data.template_id as string | undefined;
@@ -90,7 +97,7 @@ async function processMessageNode(admin: SupabaseClient, journeyId: string, node
       },
       { onConflict: "enrollment_id,node_id,channel" },
     );
-    await admin.from("comms_journey_enrollments").update({ status: "failed" }).eq("id", enrollment.id);
+    await afterFailedMessage(admin, canvas, node.id, enrollment.id);
   };
 
   if (!phone) return fail("No usable phone number for this patient");
@@ -148,7 +155,7 @@ async function processMessageNode(admin: SupabaseClient, journeyId: string, node
   if (!result.ok) {
     const retries = (enrollment.retry_count || 0) + 1;
     if (retries >= MAX_RETRIES) {
-      await admin.from("comms_journey_enrollments").update({ status: "failed", retry_count: retries }).eq("id", enrollment.id);
+      await afterFailedMessage(admin, canvas, node.id, enrollment.id, { retry_count: retries });
     } else {
       await admin
         .from("comms_journey_enrollments")
@@ -245,6 +252,59 @@ async function processMetaAdNode(admin: SupabaseClient, journeyId: string, canva
   else await completeEnrollment(admin, enrollment.id);
 }
 
+/**
+ * A send failed for good. The journey ends for this patient as before, unless the next step is a
+ * Message Response asking about that failure, in which case they move on to it.
+ */
+async function afterFailedMessage(admin: SupabaseClient, canvas: CanvasData, nodeId: string, enrollmentId: string, extra: Row = {}) {
+  if (failureBranchFollows(canvas, nodeId)) {
+    await admin.from("comms_journey_enrollments")
+      .update({ status: "active", current_node_id: nextNodeId(canvas, nodeId), next_action_at: new Date().toISOString(), ...extra })
+      .eq("id", enrollmentId);
+    return;
+  }
+  await admin.from("comms_journey_enrollments").update({ status: "failed", ...extra }).eq("id", enrollmentId);
+}
+
+/** Message Response step: wait as configured after a message, then take Yes or No. */
+async function processMessageResponseNode(admin: SupabaseClient, canvas: CanvasData, node: JourneyNode, enrollment: Row) {
+  try {
+    await decideAndMove(admin, canvas, node, enrollment);
+  } catch (e) {
+    // One patient's lookup failing must not stop everyone else; they stay on this step and are retried.
+    console.error("comms-process-journeys: message response failed", enrollment.id, e instanceof Error ? e.message : e);
+  }
+}
+
+async function decideAndMove(admin: SupabaseClient, canvas: CanvasData, node: JourneyNode, enrollment: Row) {
+  const target = responseTarget(canvas, node);
+  const { data: message, error } = target
+    ? await admin.from("comms_journey_message_log").select("status, delivery_status, sent_at")
+        .eq("enrollment_id", enrollment.id).eq("node_id", target.id).eq("channel", "whatsapp").maybeSingle()
+    : { data: null, error: null };
+  // A read error is not "never sent": leave the patient where they are and try again on the next pass.
+  if (error) throw new Error(`message lookup failed: ${error.message}`);
+
+  let replied = false;
+  const condition = node.data.response_condition;
+  const digits = phoneLast10((enrollment.patients as Row | null)?.phone_e164);
+  if (message && digits && (condition === "replied" || condition === "not_replied")) {
+    const { data: inbound, error: inboundError } = await admin.from("whatsapp_conversations").select("id")
+      .eq("direction", "inbound").gt("created_at", message.sent_at).like("phone", `%${digits}`).limit(1);
+    if (inboundError) throw new Error(`reply lookup failed: ${inboundError.message}`);
+    replied = !!inbound?.length;
+  }
+
+  const decision = decideResponse(node.data, message, replied, new Date());
+  if (decision.action === "wait") {
+    await admin.from("comms_journey_enrollments").update({ next_action_at: decision.until.toISOString() }).eq("id", enrollment.id);
+    return;
+  }
+  const next = nextNodeId(canvas, node.id, decision.handle);
+  if (next) await advanceTo(admin, enrollment.id, next);
+  else await completeEnrollment(admin, enrollment.id);
+}
+
 async function processEnrollment(admin: SupabaseClient, journeyId: string, canvas: CanvasData, enrollment: Row, supabaseUrl: string) {
   const node = nodeById(canvas, enrollment.current_node_id) ?? findEntry(canvas);
   if (!node) return completeEnrollment(admin, enrollment.id);
@@ -257,7 +317,7 @@ async function processEnrollment(admin: SupabaseClient, journeyId: string, canva
       return;
     }
     case "message":
-      return processMessageNode(admin, journeyId, node, enrollment, supabaseUrl);
+      return processMessageNode(admin, journeyId, canvas, node, enrollment, supabaseUrl);
     case "delay": {
       const ms = Number(node.data.duration || 0) * DELAY_UNIT_MS[node.data.unit || "hours"];
       const next = nextNodeId(canvas, node.id);
@@ -270,6 +330,8 @@ async function processEnrollment(admin: SupabaseClient, journeyId: string, canva
     }
     case "decision":
       return processDecisionNode(admin, canvas, node, enrollment);
+    case "message_response":
+      return processMessageResponseNode(admin, canvas, node, enrollment);
     case "meta_ad":
       return processMetaAdNode(admin, journeyId, canvas, node, enrollment);
     case "exit":
@@ -298,7 +360,7 @@ async function revivePendingDeliveries(admin: SupabaseClient, journeyId: string,
     const s = String(log?.status || "").toLowerCase();
     const d = String(log?.delivery_status || "").toLowerCase();
     if (s === "failed" || d === "failed" || s === "undelivered" || d === "undelivered") {
-      await admin.from("comms_journey_enrollments").update({ status: "failed" }).eq("id", enrollment.id);
+      await afterFailedMessage(admin, canvas, enrollment.current_node_id, enrollment.id);
       continue;
     }
     // Delivered/read/sent, or the callback genuinely never arrived - either way, move on rather

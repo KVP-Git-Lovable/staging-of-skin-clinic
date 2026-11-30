@@ -160,8 +160,7 @@ const startOfYear = (d: Date, offset = 0) => new Date(d.getFullYear() + offset, 
 export interface DateRange { from: Date; to: Date }
 
 /** Resolve a date operator into an inclusive [from, to] day range (or null when not a preset/range op). */
-export function dateRangeFor(operator: string, value?: string, value2?: string): DateRange | null {
-  const now = new Date();
+export function dateRangeFor(operator: string, value?: string, value2?: string, now: Date = new Date()): DateRange | null {
   const today = startOfDay(now);
   const end = (d: Date) => addDays(d, -1); // exclusive-start → inclusive-end helper
   switch (operator) {
@@ -215,7 +214,7 @@ function anniversaryInRange(d: Date, range: DateRange): boolean {
   return false;
 }
 
-function matchOne(row: any, c: FilterCondition, fields: FieldDef[], rawValue: RawValueFn): boolean {
+function matchOne(row: any, c: FilterCondition, fields: FieldDef[], rawValue: RawValueFn, now?: Date): boolean {
   const def = fieldDefIn(fields, c.field);
   if (!def) return true;
   const val = rawValue(row, c.field);
@@ -272,7 +271,7 @@ function matchOne(row: any, c: FilterCondition, fields: FieldDef[], rawValue: Ra
       return c.operator === "before" ? dayValue < target.getTime() : dayValue > target.getTime();
     }
 
-    const range = dateRangeFor(c.operator, c.value, c.value2);
+    const range = dateRangeFor(c.operator, c.value, c.value2, now);
     if (!range) return true;
     if (def.anniversary) return anniversaryInRange(d, range);
     return dayValue >= range.from.getTime() && dayValue <= range.to.getTime();
@@ -302,14 +301,16 @@ export function applyFilters<T>(
   filters: ViewFilters | null | undefined,
   fields: FieldDef[],
   rawValue: RawValueFn = defaultRawValue,
+  /** The moment "today", "this month" and the like are measured from. Servers pass the clinic's local time. */
+  now?: Date,
 ): T[] {
   const conditions = filters?.conditions?.filter((c) => c.field && c.operator) ?? [];
   if (!conditions.length) return rows;
   const match = filters?.match ?? "all";
   return rows.filter((row) =>
     match === "all"
-      ? conditions.every((c) => matchOne(row, c, fields, rawValue))
-      : conditions.some((c) => matchOne(row, c, fields, rawValue))
+      ? conditions.every((c) => matchOne(row, c, fields, rawValue, now))
+      : conditions.some((c) => matchOne(row, c, fields, rawValue, now))
   );
 }
 

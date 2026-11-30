@@ -41,6 +41,8 @@ export interface Journey {
   start_date?: string | null;
   end_date?: string | null;
   budget_cap?: number | null;
+  /** Whether a patient can enter this journey again: "never" (default) or once a year. */
+  reentry?: string | null;
 }
 
 export const statusColors: Record<string, string> = {

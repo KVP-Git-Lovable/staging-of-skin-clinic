@@ -68,15 +68,22 @@ describe("journey screen tabs", () => {
     expect(screen.getByTestId("flow")).toBeInTheDocument();
   });
 
-  it("offers the Meta Ad step on the canvas", async () => {
+  it("shows the toolbar in order, with Entry and Mailchimp Tag greyed out", async () => {
     renderAt("/communications/journeys/j1");
     await waitFor(() => expect(screen.getByTestId("flow")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: /meta ad/i })).toBeInTheDocument();
+    const names = ["Entry", "Message", "Delay", "Decision", "Message Response", "Mailchimp Tag", "Meta Ad", "Exit"];
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent?.trim() ?? "").filter((t) => names.includes(t));
+    expect(buttons).toEqual(names);
+    for (const name of names) {
+      const button = screen.getByRole("button", { name });
+      if (name === "Entry" || name === "Mailchimp Tag") expect(button).toBeDisabled();
+      else expect(button).toBeEnabled();
+    }
   });
 
   it("shows approval, schedule, exclusions, budget and activity in the settings tab", async () => {
     renderAt("/communications/journeys/j1?tab=settings");
-    for (const title of ["Approval", "Schedule", "Campaign window and budget", "Cost estimate", "Activity"]) {
+    for (const title of ["Approval", "Schedule", "Audience today", "Campaign window and budget", "Cost estimate", "Activity"]) {
       expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
     }
     expect(screen.getByRole("heading", { name: /excluded patients/i })).toBeInTheDocument();

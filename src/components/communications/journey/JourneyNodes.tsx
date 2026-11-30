@@ -1,12 +1,12 @@
 import { createContext, useContext, useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { useQuery } from "@tanstack/react-query";
-import { Clock, Eye, GitFork, GitMerge, Megaphone, MessageCircle, Square, Users } from "lucide-react";
+import { Clock, Eye, GitFork, GitMerge, Megaphone, MessageCircle, MessageSquareReply, Square, Users } from "lucide-react";
 import { AudiencePreviewDialog } from "@/components/communications/journey/AudiencePreviewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { DECISION_LABELS, type JourneyNodeData } from "@/lib/comms/journeyGraph";
+import { DECISION_LABELS, RESPONSE_LABELS, type JourneyNodeData } from "@/lib/comms/journeyGraph";
 import { invokeJourneyActions, type AudienceConfig } from "@/lib/comms/journeys";
 
 // Entry reads the audience from the journey row, so the canvas passes it down through context.
@@ -110,7 +110,7 @@ export function MessageNode({ data, selected }: NodeProps) {
   return (
     <>
       <Handle type="target" position={Position.Top} className={handleCls} />
-      <Shell selected={selected} tone="bg-success/10 text-success" icon={MessageCircle} title={d.label || "WhatsApp message"}>
+      <Shell selected={selected} tone="bg-success/10 text-success" icon={MessageCircle} title={d.label || "Message"}>
         {d.template_id ? (
           <>
             <p className="truncate font-medium text-foreground">{d.template_name}</p>
@@ -130,7 +130,7 @@ export function DelayNode({ data, selected }: NodeProps) {
   return (
     <>
       <Handle type="target" position={Position.Top} className={handleCls} />
-      <Shell selected={selected} tone="bg-warning/10 text-warning" icon={Clock} title={d.label || "Wait"}>
+      <Shell selected={selected} tone="bg-warning/10 text-warning" icon={Clock} title={d.label || "Delay"}>
         {d.duration ? `${d.duration} ${d.unit ?? "hours"}` : <span className="text-destructive">Set a duration</span>}
       </Shell>
       <Handle type="source" position={Position.Bottom} className={handleCls} />
@@ -173,6 +173,27 @@ export function MetaAdNode({ id, data, selected }: NodeProps) {
   );
 }
 
+export function MessageResponseNode({ data, selected }: NodeProps) {
+  const d = data as JourneyNodeData;
+  const wait = d.wait_value ?? 1;
+  return (
+    <>
+      <Handle type="target" position={Position.Top} className={handleCls} />
+      <Shell selected={selected} tone="bg-info/10 text-info" icon={MessageSquareReply} title={d.label || "Message Response"}>
+        {d.response_condition
+          ? `If ${RESPONSE_LABELS[d.response_condition].toLowerCase()} · ${wait ? `wait ${wait} ${d.wait_unit ?? "hours"}` : "immediately"}`
+          : <span className="text-destructive">Choose a condition</span>}
+        <div className="mt-2 flex justify-between px-4 text-[10px] font-medium">
+          <span className="text-success">Yes</span>
+          <span className="text-destructive">No</span>
+        </div>
+      </Shell>
+      <Handle id="yes" type="source" position={Position.Bottom} style={{ left: "25%" }} className={handleCls} />
+      <Handle id="no" type="source" position={Position.Bottom} style={{ left: "75%" }} className={handleCls} />
+    </>
+  );
+}
+
 export function ExitNode({ selected }: NodeProps) {
   return (
     <>
@@ -187,6 +208,7 @@ export const nodeTypes = {
   message: MessageNode,
   delay: DelayNode,
   decision: DecisionNode,
+  message_response: MessageResponseNode,
   meta_ad: MetaAdNode,
   exit: ExitNode,
 };

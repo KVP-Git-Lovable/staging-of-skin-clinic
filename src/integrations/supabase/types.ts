@@ -1499,6 +1499,7 @@ export type Database = {
         Row: {
           current_node_id: string | null
           enrolled_at: string
+          entry_key: string
           id: string
           journey_id: string
           next_action_at: string | null
@@ -1509,6 +1510,7 @@ export type Database = {
         Insert: {
           current_node_id?: string | null
           enrolled_at?: string
+          entry_key?: string
           id?: string
           journey_id: string
           next_action_at?: string | null
@@ -1519,6 +1521,7 @@ export type Database = {
         Update: {
           current_node_id?: string | null
           enrolled_at?: string
+          entry_key?: string
           id?: string
           journey_id?: string
           next_action_at?: string | null
@@ -1836,6 +1839,7 @@ export type Database = {
           description: string | null
           id: string
           name: string
+          reentry: string
           rejection_reason: string | null
           status: string
           submitted_at: string | null
@@ -1857,6 +1861,7 @@ export type Database = {
           description?: string | null
           id?: string
           name: string
+          reentry?: string
           rejection_reason?: string | null
           status?: string
           submitted_at?: string | null
@@ -1878,6 +1883,7 @@ export type Database = {
           description?: string | null
           id?: string
           name?: string
+          reentry?: string
           rejection_reason?: string | null
           status?: string
           submitted_at?: string | null
