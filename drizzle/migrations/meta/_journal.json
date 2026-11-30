@@ -281,6 +281,20 @@
       "when": 1795087211593,
       "tag": "0039_invoices_zoho_sync_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796034846139,
+      "tag": "0040_journey_settings_and_meta_ad",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796034868516,
+      "tag": "0041_journey_reentry",
+      "breakpoints": true
     }
   ]
 }

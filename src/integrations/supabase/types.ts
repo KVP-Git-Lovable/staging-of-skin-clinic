@@ -1436,6 +1436,7 @@ export type Database = {
         Row: {
           current_node_id: string | null
           enrolled_at: string
+          entry_key: string
           id: string
           journey_id: string
           next_action_at: string | null
@@ -1446,6 +1447,7 @@ export type Database = {
         Insert: {
           current_node_id?: string | null
           enrolled_at?: string
+          entry_key?: string
           id?: string
           journey_id: string
           next_action_at?: string | null
@@ -1456,6 +1458,7 @@ export type Database = {
         Update: {
           current_node_id?: string | null
           enrolled_at?: string
+          entry_key?: string
           id?: string
           journey_id?: string
           next_action_at?: string | null
@@ -1473,6 +1476,55 @@ export type Database = {
           },
           {
             foreignKeyName: "comms_journey_enrollments_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "patients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      comms_journey_exclusions: {
+        Row: {
+          excluded_at: string
+          excluded_by: string | null
+          id: string
+          journey_id: string
+          patient_id: string
+          reason: string | null
+        }
+        Insert: {
+          excluded_at?: string
+          excluded_by?: string | null
+          id?: string
+          journey_id: string
+          patient_id: string
+          reason?: string | null
+        }
+        Update: {
+          excluded_at?: string
+          excluded_by?: string | null
+          id?: string
+          journey_id?: string
+          patient_id?: string
+          reason?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "comms_journey_exclusions_excluded_by_fkey"
+            columns: ["excluded_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comms_journey_exclusions_journey_id_fkey"
+            columns: ["journey_id"]
+            isOneToOne: false
+            referencedRelation: "comms_journeys"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comms_journey_exclusions_patient_id_fkey"
             columns: ["patient_id"]
             isOneToOne: false
             referencedRelation: "patients"
@@ -1557,6 +1609,98 @@ export type Database = {
           },
         ]
       }
+      comms_journey_meta_ad_links: {
+        Row: {
+          ad_set_id: string
+          applied_at: string | null
+          applied_budget: number | null
+          applied_budget_type: string | null
+          applied_end_at: string | null
+          applied_start_at: string | null
+          audience_id: string
+          created_at: string
+          created_by: string | null
+          id: string
+          journey_id: string
+          last_error: string | null
+          node_id: string
+          paused_by_journey: boolean
+          pushed_count: number
+          spend_amount: number | null
+          spend_synced_at: string | null
+          updated_at: string
+        }
+        Insert: {
+          ad_set_id: string
+          applied_at?: string | null
+          applied_budget?: number | null
+          applied_budget_type?: string | null
+          applied_end_at?: string | null
+          applied_start_at?: string | null
+          audience_id: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          journey_id: string
+          last_error?: string | null
+          node_id: string
+          paused_by_journey?: boolean
+          pushed_count?: number
+          spend_amount?: number | null
+          spend_synced_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          ad_set_id?: string
+          applied_at?: string | null
+          applied_budget?: number | null
+          applied_budget_type?: string | null
+          applied_end_at?: string | null
+          applied_start_at?: string | null
+          audience_id?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          journey_id?: string
+          last_error?: string | null
+          node_id?: string
+          paused_by_journey?: boolean
+          pushed_count?: number
+          spend_amount?: number | null
+          spend_synced_at?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "comms_journey_meta_ad_links_ad_set_id_fkey"
+            columns: ["ad_set_id"]
+            isOneToOne: false
+            referencedRelation: "social_ad_sets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comms_journey_meta_ad_links_audience_id_fkey"
+            columns: ["audience_id"]
+            isOneToOne: false
+            referencedRelation: "social_custom_audiences"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comms_journey_meta_ad_links_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "comms_journey_meta_ad_links_journey_id_fkey"
+            columns: ["journey_id"]
+            isOneToOne: false
+            referencedRelation: "comms_journeys"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       comms_journey_schedules: {
         Row: {
           created_at: string
@@ -1630,13 +1774,17 @@ export type Database = {
           approved_at: string | null
           approver_id: string | null
           audience_config: Json | null
+          budget_cap: number | null
           canvas_data: Json
           created_at: string
           created_by: string | null
           description: string | null
+          end_date: string | null
           id: string
           name: string
+          reentry: string
           rejection_reason: string | null
+          start_date: string | null
           status: string
           submitted_at: string | null
           submitted_by: string | null
@@ -1648,13 +1796,17 @@ export type Database = {
           approved_at?: string | null
           approver_id?: string | null
           audience_config?: Json | null
+          budget_cap?: number | null
           canvas_data?: Json
           created_at?: string
           created_by?: string | null
           description?: string | null
+          end_date?: string | null
           id?: string
           name: string
+          reentry?: string
           rejection_reason?: string | null
+          start_date?: string | null
           status?: string
           submitted_at?: string | null
           submitted_by?: string | null
@@ -1666,13 +1818,17 @@ export type Database = {
           approved_at?: string | null
           approver_id?: string | null
           audience_config?: Json | null
+          budget_cap?: number | null
           canvas_data?: Json
           created_at?: string
           created_by?: string | null
           description?: string | null
+          end_date?: string | null
           id?: string
           name?: string
+          reentry?: string
           rejection_reason?: string | null
+          start_date?: string | null
           status?: string
           submitted_at?: string | null
           submitted_by?: string | null
@@ -8024,6 +8180,10 @@ export type Database = {
         Returns: boolean
       }
       clean_investigation_text: { Args: { _text: string }; Returns: string }
+      comms_increment_meta_push: {
+        Args: { p_link_id: string }
+        Returns: undefined
+      }
       create_patient_portal_token: {
         Args: {
           _expires_at: string
