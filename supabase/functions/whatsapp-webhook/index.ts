@@ -2,6 +2,7 @@
 // Optimized: returns TwiML <Response/> immediately, processes everything in background.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { CLINIC_PHONES_TEXT, clinicInfoPrompt } from "../_shared/clinic-info.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -199,7 +200,7 @@ async function sendWhatsAppReply(toPhone: string, body: string): Promise<string 
 const GREETING_RE = /^(hi+|hey+|hello+|helo+|yo|hola|namaste|namaskar|good\s*(morning|afternoon|evening|night)|gm|ga|ge|gn|start|hii|hiii)[\s!.,?]*$/i;
 
 const CLINIC_CALL_MESSAGE =
-  "To modify or cancel your booking, please call us on +91 96201 23030 / +91 63607 53030.\nThe Skin Clinic, Mangalore";
+  `To modify or cancel your booking, please call us on ${CLINIC_PHONES_TEXT}.\nThe Skin Clinic, Mangalore`;
 
 // Quick-reply buttons from the appointment confirmation template.
 //
@@ -378,6 +379,8 @@ PATIENT PROFILE:
 UPCOMING APPOINTMENTS:
 ${upcomingContext}
 
+${clinicInfoPrompt()}
+
 You can help patients:
 - Book, cancel, or reschedule appointments
 - Browse and order products from the clinic shop
@@ -386,11 +389,11 @@ You can help patients:
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
 - Reschedule / cancel / book: if they have exactly one upcoming appointment, assume they mean that one (state which one you mean). If several, list them and ask which.
-- Clinic timings, address, directions, parking: answer helpfully and offer to book.
+- Clinic timings, address, directions, phone, email: answer from CLINIC INFORMATION above (include the Google Maps link for address/directions) and offer to book.
 - Prices, services, treatments, packages: give general guidance and suggest a consultation for an accurate quote.
 - Orders, medicines, delivery status: use the order tools.
 - Prescriptions, reports, records: explain that clinic staff will share them and offer to pass on the request.
-- Complaints, feedback, or "I want to talk to someone": apologise briefly, thank them, and offer to connect them with the clinic team on +91 96201 23030 / +91 63607 53030.
+- Complaints, feedback, or "I want to talk to someone": apologise briefly, thank them, and offer to connect them with the clinic team on ${CLINIC_PHONES_TEXT}.
 - Small talk / thanks: reply briefly and warmly, then offer a next step.
 - Genuinely unclear: ask ONE short clarifying question — never reply "I don't understand".
 
@@ -403,7 +406,7 @@ GUIDELINES:
 6. For appointments: use list_doctors, then check_doctor_availability, then confirm, then book_appointment.
 7. For ordering: use list_shop_products, confirm cart + delivery method, then order_products.
 8. Always end with a clear next step or question so the conversation can continue.
-9. If a request is outside what you can do, say so plainly and give the clinic number +91 96201 23030 / +91 63607 53030.`;
+9. If a request is outside what you can do, say so plainly and give the clinic numbers ${CLINIC_PHONES_TEXT}.`;
 
     const aiMessages: any[] = [{ role: "system", content: systemPrompt }, ...historyMessages, { role: "user", content: userBody }];
 
