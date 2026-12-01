@@ -256,9 +256,11 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     ]);
     log("parallel_loaded");
 
-    // The bot is switched off. Confirm keeps its acknowledgement; every other
-    // button or free-text message receives only the clinic call instruction.
-    {
+    // The bot is switched off unless the secret WHATSAPP_AI_BOT_ENABLED is exactly "true".
+    // Off (the default, and how production runs): Confirm keeps its acknowledgement; every
+    // other button or free-text message receives only the clinic call instruction.
+    // On (set it only on the staging project, to test the AI bot): continue to the AI below.
+    if (Deno.env.get("WHATSAPP_AI_BOT_ENABLED") !== "true") {
       const buttonIntent = detectButtonIntent(buttonText || "") || detectButtonIntent(userBody);
       // STOP / UNSUBSCRIBE: record the opt-out so journeys never message this number again.
       const wantsOptOut = OPT_OUT_RE.test(userBody || "") || OPT_OUT_RE.test(buttonText || "");
