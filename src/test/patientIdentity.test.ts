@@ -129,3 +129,21 @@ describe("greeting for a registered number", () => {
     expect(src).toContain("greetingReply(patient.first_name)");
   });
 });
+
+describe("the clinic takes no orders on WhatsApp", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  const toolList = src.slice(src.indexOf("const tools = ["), src.indexOf("];", src.indexOf("const tools = [")));
+  it("offers the AI no shop or order tools", () => {
+    for (const name of ["list_shop_products", "order_products", "list_patient_orders", "reorder_previous_order", "track_order"]) {
+      expect(toolList).not.toContain(name);
+    }
+  });
+  it("still offers the appointment tools", () => {
+    for (const name of ["book_appointment", "cancel_appointment", "reschedule_appointment", "list_patient_appointments"]) {
+      expect(toolList).toContain(name);
+    }
+  });
+  it("does not mention the shop in the greeting", () => {
+    expect(greetingReply("Yashu")).not.toMatch(/shop|order/i);
+  });
+});

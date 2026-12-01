@@ -20,7 +20,8 @@ const twimlResponse = () =>
     headers: { ...corsHeaders, "Content-Type": "application/xml" },
   });
 
-// ---------- Tools (mirror of portal-bot) ----------
+// ---------- Tools ----------
+// The clinic does not take orders on WhatsApp, so the shop/order tools are not offered to the AI.
 const tools = [
   { type: "function", function: { name: "list_doctors", description: "List all available doctors/practitioners.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "check_doctor_availability", description: "Check if a doctor is available at a date/time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
@@ -28,11 +29,6 @@ const tools = [
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "cancel_appointment", description: "Cancel an appointment after explicit patient confirmation.", parameters: { type: "object", properties: { appointment_id: { type: "string" } }, required: ["appointment_id"] } } },
   { type: "function", function: { name: "reschedule_appointment", description: "Reschedule an appointment to a new date/time.", parameters: { type: "object", properties: { appointment_id: { type: "string" }, new_date: { type: "string" }, new_time: { type: "string" } }, required: ["appointment_id", "new_date", "new_time"] } } },
-  { type: "function", function: { name: "list_shop_products", description: "List shop products, optionally by category.", parameters: { type: "object", properties: { category: { type: "string" } }, required: [] } } },
-  { type: "function", function: { name: "order_products", description: "Place an order after patient confirmation.", parameters: { type: "object", properties: { items: { type: "array", items: { type: "object", properties: { product_id: { type: "string" }, product_name: { type: "string" }, quantity: { type: "number" }, unit_price: { type: "number" } }, required: ["product_id", "product_name", "quantity", "unit_price"] } }, delivery_method: { type: "string", description: "'pickup' or 'delivery'" } }, required: ["items", "delivery_method"] } } },
-  { type: "function", function: { name: "list_patient_orders", description: "List patient's recent orders.", parameters: { type: "object", properties: {}, required: [] } } },
-  { type: "function", function: { name: "reorder_previous_order", description: "Reorder a previous order.", parameters: { type: "object", properties: { order_id: { type: "string" }, delivery_method: { type: "string" } }, required: ["order_id", "delivery_method"] } } },
-  { type: "function", function: { name: "track_order", description: "Get tracking info for a specific order.", parameters: { type: "object", properties: { order_id: { type: "string" } }, required: ["order_id"] } } },
 ];
 
 async function executeTool(sb: any, toolName: string, args: any, patientId: string, patientName: string) {
@@ -483,15 +479,13 @@ ${clinicInfoPrompt()}
 
 You can help patients:
 - Book, cancel, or reschedule appointments
-- Browse and order products from the clinic shop
-- Track existing orders or reorder past purchases
 - View their appointment history
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
 - Reschedule / cancel / book: if they have exactly one upcoming appointment, assume they mean that one (state which one you mean). If several, list them and ask which.
 - Clinic timings, address, directions, phone, email: answer from CLINIC INFORMATION above (include the Google Maps link for address/directions) and offer to book.
 - Prices, services, treatments, packages: give general guidance and suggest a consultation for an accurate quote.
-- Orders, medicines, delivery status: use the order tools.
+- Orders, shop, delivery: the clinic does not take orders on WhatsApp. Say so politely and give the clinic phone numbers.
 - Prescriptions, reports, records: explain that clinic staff will share them and offer to pass on the request.
 - Complaints, feedback, or "I want to talk to someone": apologise briefly, thank them, and offer to connect them with the clinic team on ${CLINIC_PHONES_TEXT}.
 - Small talk / thanks: reply briefly and warmly, then offer a next step.
@@ -501,10 +495,10 @@ GUIDELINES:
 1. Be warm and concise — this is WhatsApp, keep replies short (under 800 chars when possible).
 2. Use the patient's first name. Use plain text (no markdown — WhatsApp doesn't render it well; you may use *bold* sparingly).
 3. Never diagnose conditions — recommend booking an appointment for medical concerns.
-4. Always confirm before calling book_appointment, cancel_appointment, reschedule_appointment, order_products, or reorder_previous_order.
+4. Always confirm before calling book_appointment, cancel_appointment, reschedule_appointment.
 5. Use numbered lists when showing options. Don't show raw UUIDs to the patient.
 6. For appointments: use list_doctors, then check_doctor_availability, then confirm, then book_appointment.
-7. For ordering: use list_shop_products, confirm cart + delivery method, then order_products.
+7. Do not offer to place or track orders.
 8. Always end with a clear next step or question so the conversation can continue.
 9. If a request is outside what you can do, say so plainly and give the clinic numbers ${CLINIC_PHONES_TEXT}.`;
 
