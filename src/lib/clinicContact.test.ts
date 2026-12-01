@@ -24,9 +24,11 @@ describe("the clinic's contact details", () => {
   it("agrees with what the WhatsApp bot tells patients", () => {
     // If the bot's number is ever changed, this fails rather than letting the
     // two drift apart again.
-    const bot = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
-    const digits = CLINIC_TEL.replace(/\D/g, "").slice(-10);
-    expect(bot.replace(/\D/g, "")).toContain(digits);
+    // The bot's details now live in one shared file that the webhook reads.
+    const bot = readFileSync("supabase/functions/_shared/clinic-info.ts", "utf8");
+    for (const p of CLINIC_PHONES) {
+      expect(bot.replace(/\D/g, "")).toContain(p.tel.replace(/\D/g, "").slice(-10));
+    }
   });
 
   it("writes every phone number as a dialable link", () => {

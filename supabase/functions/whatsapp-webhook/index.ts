@@ -3,6 +3,9 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt } from "../_shared/clinic-info.ts";
+import {
+  LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
+} from "../_shared/patient-identity.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -242,19 +245,21 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     log("start");
 
     // Run independent calls in parallel: persist inbound, lookup patient, fetch history.
-    const [, patient, historyRes] = await Promise.all([
+    const [, foundPatient, historyRes] = await Promise.all([
       sb.from("whatsapp_conversations").insert({
         phone, direction: "inbound", role: "user", content: userBody, message_sid: messageSid,
       }),
       findPatientByPhone(sb, phone),
       sb.from("whatsapp_conversations")
-        .select("role, content")
+        .select("role, content, created_at")
         .eq("phone", phone)
         .in("role", ["user", "assistant"])
         .order("created_at", { ascending: false })
         .limit(20),
     ]);
     log("parallel_loaded");
+    // On a number shared by a family this is replaced below by the patient who has been verified.
+    let patient = foundPatient;
 
     // The bot is switched off unless the secret WHATSAPP_AI_BOT_ENABLED is exactly "true".
     // Off (the default, and how production runs): Confirm keeps its acknowledgement; every
@@ -300,8 +305,8 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       return;
     }
 
-    const patientId = patient.id;
-    const patientName = `${patient.first_name} ${patient.last_name}`;
+    let patientId = patient.id;
+    let patientName = `${patient.first_name} ${patient.last_name}`;
 
     // Backfill patient_id on the inbound message (best-effort, do not await blocking)
     sb.from("whatsapp_conversations").update({ patient_id: patientId }).eq("message_sid", messageSid).is("patient_id", null).then(() => {});
@@ -324,6 +329,94 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       return;
     }
 
+    // ---- Who is this? ----
+    // A number can carry several patients (a family). Before the bot reads out anyone's
+    // appointments, or cancels anything, it must know WHICH patient it is talking to:
+    // ask for name + date of birth, and remember the answer for an hour.
+    let historySince: string | null = null;
+    {
+      const last10 = phone.replace(/\D/g, "").slice(-10);
+      const { data: onNumber } = await sb
+        .from("patients")
+        .select("id, first_name, last_name, date_of_birth, phone, gender, skin_type, skin_concerns, allergies, current_medications, medical_history")
+        .eq("phone_last10", last10);
+      const people: any[] = (onNumber as any[] | null) ?? [];
+      if (people.length > 1) {
+        const reply = async (text: string, patientIdForRow: string | null = null) => {
+          const sid = await sendWhatsAppReply(phone, text);
+          await sb.from("whatsapp_conversations").insert({ patient_id: patientIdForRow, phone, direction: "outbound", role: "assistant", content: text, message_sid: sid });
+        };
+        const now = new Date();
+        const { data: row } = await sb.from("whatsapp_verified_identity").select("*").eq("phone_last10", last10).maybeSingle();
+        const save = (fields: Record<string, unknown>) =>
+          sb.from("whatsapp_verified_identity").upsert({ phone_last10: last10, ...fields, updated_at: now.toISOString() }, { onConflict: "phone_last10" });
+
+        if (row?.locked_until && new Date(row.locked_until) > now) {
+          await reply(`For your safety I can't continue on WhatsApp right now. Please call us on ${CLINIC_PHONES_TEXT}.\nThe Skin Clinic, Mangalore`);
+          log("done_identity_locked");
+          return;
+        }
+
+        const verified = row?.patient_id && sessionIsFresh(row.last_seen_at, now)
+          ? people.find((c) => c.id === row.patient_id)
+          : undefined;
+
+        if (verified && wantsToSwitchPatient(userBody)) {
+          await save({ patient_id: null, verified_at: null, last_seen_at: now.toISOString(), failed_attempts: 0, locked_until: null });
+          await reply("Sure. Please reply with the patient's full name and date of birth, for example:\nPriya Sharma 25/03/1990");
+          log("done_identity_switch");
+          return;
+        }
+
+        if (verified) {
+          await save({ patient_id: verified.id, verified_at: row.verified_at, last_seen_at: now.toISOString(), failed_attempts: 0, locked_until: null });
+          patient = verified;
+          historySince = row.verified_at ?? null;
+        } else {
+          const askText = `Hi! 👋 This WhatsApp number is registered for more than one patient, so I need to check who I'm talking to before I share any details.\n\nPlease reply with the patient's full name and date of birth, for example:\nPriya Sharma 25/03/1990\n\nOr call us on ${CLINIC_PHONES_TEXT}.`;
+          const m = matchCandidate(userBody, people);
+          if (m.status === "matched") {
+            const who = people.find((c) => c.id === m.id);
+            await save({ patient_id: m.id, verified_at: now.toISOString(), last_seen_at: now.toISOString(), failed_attempts: 0, locked_until: null });
+            await reply(`Thank you, ${who.first_name}. ✅ How can I help you today?\n(To talk about someone else, send "switch patient".)`, m.id);
+            log("done_identity_verified");
+            return;
+          }
+          if (m.status === "no_date" && !parseDateOfBirth(userBody)) {
+            // Not an attempt yet - just explain what is needed.
+            await reply(askText);
+            log("done_identity_asked");
+            return;
+          }
+          if (m.status === "cannot_verify" || m.status === "ambiguous") {
+            await reply(`I can't confirm this profile on WhatsApp. Please call us on ${CLINIC_PHONES_TEXT} and we'll help.\nThe Skin Clinic, Mangalore`);
+            log(`done_identity_${m.status}`);
+            return;
+          }
+          // A date was given but it did not fit anyone: count it.
+          const failed = (row?.failed_attempts ?? 0) + 1;
+          if (failed >= MAX_FAILED_ATTEMPTS) {
+            await save({ patient_id: null, verified_at: null, last_seen_at: now.toISOString(), failed_attempts: 0, locked_until: new Date(now.getTime() + LOCK_MINUTES * 60_000).toISOString() });
+            await reply(`I couldn't match those details. For your safety I can't continue on WhatsApp. Please call us on ${CLINIC_PHONES_TEXT}.\nThe Skin Clinic, Mangalore`);
+            log("done_identity_locked_now");
+          } else {
+            await save({ patient_id: null, verified_at: null, last_seen_at: now.toISOString(), failed_attempts: failed, locked_until: null });
+            await reply(`I couldn't match those details. Please check the name and date of birth and try again (${MAX_FAILED_ATTEMPTS - failed} ${MAX_FAILED_ATTEMPTS - failed === 1 ? "try" : "tries"} left).\nExample: Priya Sharma 25/03/1990`);
+            log("done_identity_failed");
+          }
+          return;
+        }
+      }
+    }
+
+    // From here on everything is about the verified patient (or the only patient on the number).
+    if (patient.id !== patientId) {
+      patientId = patient.id;
+      patientName = `${patient.first_name} ${patient.last_name}`;
+      // The inbound message was first filed under the guessed patient; file it under the right one.
+      sb.from("whatsapp_conversations").update({ patient_id: patientId }).eq("message_sid", messageSid).then(() => {});
+    }
+
     // Greeting fast-path — skip AI entirely
     if (GREETING_RE.test(userBody)) {
       const reply = `Hi ${patient.first_name}! 👋 I'm DermaCare AI. I can help you book, reschedule or cancel appointments, browse the clinic shop, place orders, or track existing orders. What would you like to do?`;
@@ -337,7 +430,10 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       return;
     }
 
+    // On a shared number only what was said since this patient was verified is shown to the AI,
+    // so one family member's earlier chat is never read out to another.
     const historyMessages = (historyRes?.data || [])
+      .filter((m: any) => !historySince || (m.created_at && m.created_at >= historySince))
       .slice()
       .reverse()
       .map((m: any) => ({ role: m.role, content: m.content }));
