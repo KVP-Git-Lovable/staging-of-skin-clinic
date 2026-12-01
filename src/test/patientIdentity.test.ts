@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { unregisteredNumberReply } from "../../supabase/functions/_shared/clinic-info";
 import {
   matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
   VERIFIED_MINUTES, type IdentityCandidate,
@@ -83,5 +84,26 @@ describe("the webhook only asks on shared numbers and never uses a guessed patie
   });
   it("hides earlier chat from a newly verified patient", () => {
     expect(src).toContain("historySince");
+  });
+});
+
+describe("shared-number check is off unless switched on", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("only asks who is writing when WHATSAPP_VERIFY_SHARED_NUMBERS is 'true'", () => {
+    expect(src).toContain('Deno.env.get("WHATSAPP_VERIFY_SHARED_NUMBERS") === "true" && people.length > 1');
+  });
+});
+
+describe("a number that is not registered", () => {
+  it("is given the clinic's contact details and no patient information", () => {
+    const r = unregisteredNumberReply();
+    expect(r).toContain("+91 96201 23030");
+    expect(r).toContain("+91 63607 53030");
+    expect(r).toContain("https://wa.me/919620123030");
+    expect(r).toContain("theskinclinic30@gmail.com");
+  });
+  it("is what the webhook sends when no patient is found", () => {
+    const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+    expect(src).toContain("const replyText = unregisteredNumberReply();");
   });
 });

@@ -44,3 +44,16 @@ export function clinicInfoPrompt(now: Date = new Date()): string {
 - Right now the clinic is ${isClinicOpenNow(now) ? "OPEN" : "CLOSED"} (India time).
 If asked for a detail that is not listed here (parking, public holidays, fees), say you are not sure and give the phone numbers.`;
 }
+
+/** What a number that is not registered in the app is told: where to reach the clinic. */
+export function unregisteredNumberReply(): string {
+  const c = CLINIC_INFO;
+  return `Hi! 👋 I couldn't find this number in our patient records, so I can't share patient details here.
+
+For any queries, please contact ${c.name}:
+📞 ${c.phones.join("\n📞 ")}
+💬 https://wa.me/${c.phones[0].replace(/\D/g, "")}
+✉️ ${c.email}
+📍 ${c.mapsUrl}
+🕙 ${c.hours}`;
+}

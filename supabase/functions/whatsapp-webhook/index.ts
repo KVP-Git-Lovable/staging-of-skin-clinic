@@ -2,7 +2,7 @@
 // Optimized: returns TwiML <Response/> immediately, processes everything in background.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { CLINIC_PHONES_TEXT, clinicInfoPrompt } from "../_shared/clinic-info.ts";
+import { CLINIC_PHONES_TEXT, clinicInfoPrompt, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
 } from "../_shared/patient-identity.ts";
@@ -296,7 +296,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     }
 
     if (!patient) {
-      const replyText = `Hi! 👋 I couldn't find a patient profile for this WhatsApp number (${phone}). Please visit the clinic or contact us so we can register you. Once registered, I'll be able to help you book appointments, order products, and track orders right here on WhatsApp.`;
+      const replyText = unregisteredNumberReply();
       const ts = performance.now();
       const sid = await sendWhatsAppReply(phone, replyText);
       log("twilio_send", `extra_ms=${(performance.now() - ts).toFixed(0)}`);
@@ -330,6 +330,8 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     }
 
     // ---- Who is this? ----
+    // Currently OFF: a registered number simply works. Set the secret WHATSAPP_VERIFY_SHARED_NUMBERS
+    // to "true" to make numbers shared by several patients prove who is writing first.
     // A number can carry several patients (a family). Before the bot reads out anyone's
     // appointments, or cancels anything, it must know WHICH patient it is talking to:
     // ask for name + date of birth, and remember the answer for an hour.
@@ -341,7 +343,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
         .select("id, first_name, last_name, date_of_birth, phone, gender, skin_type, skin_concerns, allergies, current_medications, medical_history")
         .eq("phone_last10", last10);
       const people: any[] = (onNumber as any[] | null) ?? [];
-      if (people.length > 1) {
+      if (Deno.env.get("WHATSAPP_VERIFY_SHARED_NUMBERS") === "true" && people.length > 1) {
         const reply = async (text: string, patientIdForRow: string | null = null) => {
           const sid = await sendWhatsAppReply(phone, text);
           await sb.from("whatsapp_conversations").insert({ patient_id: patientIdForRow, phone, direction: "outbound", role: "assistant", content: text, message_sid: sid });
