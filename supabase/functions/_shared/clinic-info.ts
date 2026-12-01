@@ -57,3 +57,28 @@ For any queries, please contact ${c.name}:
 📍 ${c.mapsUrl}
 🕙 ${c.hours}`;
 }
+
+/** "Good morning" / "Good afternoon" / "Good evening" for India time. */
+export function timeOfDayGreeting(now: Date = new Date()): string {
+  const hour = parseInt(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }).format(now),
+    10,
+  ) % 24;
+  if (hour >= 5 && hour < 12) return "Good morning";
+  if (hour >= 12 && hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+/** The first reply to a registered patient who says hi. */
+export function greetingReply(firstName: string, now: Date = new Date()): string {
+  const name = (firstName || "").trim();
+  return `${timeOfDayGreeting(now)}${name ? `, ${name}` : ""}! 👋
+Welcome to ${CLINIC_INFO.name}, Mangalore. I'm the clinic's WhatsApp assistant.
+
+I can help you with:
+1. Your appointments - view, book, change or cancel
+2. Clinic address, timings and contact details
+3. Our shop and your orders
+
+How can I help you today?`;
+}

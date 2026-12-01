@@ -2,7 +2,7 @@
 // Optimized: returns TwiML <Response/> immediately, processes everything in background.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { CLINIC_PHONES_TEXT, clinicInfoPrompt, unregisteredNumberReply } from "../_shared/clinic-info.ts";
+import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
 } from "../_shared/patient-identity.ts";
@@ -421,7 +421,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
 
     // Greeting fast-path — skip AI entirely
     if (GREETING_RE.test(userBody)) {
-      const reply = `Hi ${patient.first_name}! 👋 I'm DermaCare AI. I can help you book, reschedule or cancel appointments, browse the clinic shop, place orders, or track existing orders. What would you like to do?`;
+      const reply = greetingReply(patient.first_name);
       const ts = performance.now();
       const sid = await sendWhatsAppReply(phone, reply);
       log("twilio_send", `extra_ms=${(performance.now() - ts).toFixed(0)}`);
@@ -466,7 +466,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     }
 
     const today = new Date().toLocaleDateString("en-IN", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
-    const systemPrompt = `You are DermaCare AI, a friendly WhatsApp assistant for a dermatology clinic. You are chatting with ${patientName} via WhatsApp. Today is ${today}.
+    const systemPrompt = `You are the WhatsApp assistant of The Skin Clinic, a dermatology clinic in Mangalore. Never use any other name for yourself; if asked who you are, say you are The Skin Clinic's assistant. You are chatting with ${patientName} via WhatsApp. Today is ${today}.
 
 PATIENT PROFILE:
 - Name: ${patientName}

@@ -107,3 +107,25 @@ describe("a number that is not registered", () => {
     expect(src).toContain("const replyText = unregisteredNumberReply();");
   });
 });
+
+import { greetingReply, timeOfDayGreeting } from "../../supabase/functions/_shared/clinic-info";
+
+describe("greeting for a registered number", () => {
+  const at = (iso: string) => new Date(`${iso}+05:30`);
+  it("says good morning, afternoon or evening in India time", () => {
+    expect(timeOfDayGreeting(at("2026-12-01T09:00:00"))).toBe("Good morning");
+    expect(timeOfDayGreeting(at("2026-12-01T14:00:00"))).toBe("Good afternoon");
+    expect(timeOfDayGreeting(at("2026-12-01T19:00:00"))).toBe("Good evening");
+  });
+  it("uses the patient's first name and The Skin Clinic, never DermaCare", () => {
+    const g = greetingReply("Yashu", at("2026-12-01T09:00:00"));
+    expect(g).toContain("Good morning, Yashu!");
+    expect(g).toContain("The Skin Clinic");
+    expect(g).not.toMatch(/DermaCare/i);
+  });
+  it("the WhatsApp bot no longer calls itself DermaCare AI", () => {
+    const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+    expect(src).not.toMatch(/DermaCare/i);
+    expect(src).toContain("greetingReply(patient.first_name)");
+  });
+});
