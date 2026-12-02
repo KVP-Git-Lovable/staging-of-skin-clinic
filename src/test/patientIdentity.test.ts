@@ -148,17 +148,17 @@ describe("the clinic takes no orders on WhatsApp", () => {
   });
 });
 
-import { MEDICAL_RULES } from "../../supabase/functions/_shared/bot-rules";
+import { medicalRules } from "../../supabase/functions/_shared/bot-rules";
 
 describe("the bot never diagnoses", () => {
   const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
   it("puts the medical rules in the AI's instructions, before the general guidelines", () => {
-    expect(src).toContain("${MEDICAL_RULES}");
-    expect(src.indexOf("${MEDICAL_RULES}")).toBeLessThan(src.indexOf("GUIDELINES:"));
+    expect(src).toContain("${medicalRules(CLINIC_PHONES_TEXT)}");
+    expect(src.indexOf("${medicalRules(CLINIC_PHONES_TEXT)}")).toBeLessThan(src.indexOf("GUIDELINES:"));
   });
   it("covers diagnosis, medicines, photos, results, emergencies and offering a doctor", () => {
-    const r = MEDICAL_RULES.toLowerCase();
-    for (const word of ["never diagnose", "medicines", "photo", "promise results", "emergency", "108", "consultation", "pregnan"]) {
+    const r = medicalRules("+91 96201 23030 / +91 63607 53030").toLowerCase();
+    for (const word of ["never diagnose", "medicines", "photo", "promise results", "i'm really sorry", "call us right away", "+91 96201 23030", "108", "consultation", "pregnan"]) {
       expect(r, word).toContain(word);
     }
   });

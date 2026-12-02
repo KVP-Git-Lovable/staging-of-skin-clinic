@@ -2,7 +2,7 @@
 // Optimized: returns TwiML <Response/> immediately, processes everything in background.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { MEDICAL_RULES } from "../_shared/bot-rules.ts";
+import { medicalRules } from "../_shared/bot-rules.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
@@ -492,7 +492,7 @@ INTENT HANDLING — work out what the patient means, even from short, vague, or 
 - Small talk / thanks: reply briefly and warmly, then offer a next step.
 - Genuinely unclear: ask ONE short clarifying question — never reply "I don't understand".
 
-${MEDICAL_RULES}
+${medicalRules(CLINIC_PHONES_TEXT)}
 
 GUIDELINES:
 1. Be warm and concise — this is WhatsApp, keep replies short (under 800 chars when possible).
