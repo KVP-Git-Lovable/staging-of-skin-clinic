@@ -147,3 +147,19 @@ describe("the clinic takes no orders on WhatsApp", () => {
     expect(greetingReply("Yashu")).not.toMatch(/shop|order/i);
   });
 });
+
+import { MEDICAL_RULES } from "../../supabase/functions/_shared/bot-rules";
+
+describe("the bot never diagnoses", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("puts the medical rules in the AI's instructions, before the general guidelines", () => {
+    expect(src).toContain("${MEDICAL_RULES}");
+    expect(src.indexOf("${MEDICAL_RULES}")).toBeLessThan(src.indexOf("GUIDELINES:"));
+  });
+  it("covers diagnosis, medicines, photos, results, emergencies and offering a doctor", () => {
+    const r = MEDICAL_RULES.toLowerCase();
+    for (const word of ["never diagnose", "medicines", "photo", "promise results", "emergency", "108", "consultation", "pregnan"]) {
+      expect(r, word).toContain(word);
+    }
+  });
+});
