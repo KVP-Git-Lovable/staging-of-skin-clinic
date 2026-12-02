@@ -3,7 +3,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
-import { pickPrescription, rxCode, splitForWhatsApp } from "../_shared/prescription-ids.ts";
+import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../_shared/appointment-status.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
@@ -32,15 +32,15 @@ const tools = [
   { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, service: { type: "string" } }, required: ["doctor_id", "date", "time", "service"] } } },
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 past visits (appointments that were completed, checked in, or confirmed and whose time has passed), most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
-  { type: "function", function: { name: "list_my_prescriptions", description: "List ALL of the patient's prescriptions with their prescription ID and date, newest first.", parameters: { type: "object", properties: {}, required: [] } } },
-  { type: "function", function: { name: "send_prescription_pdf", description: "Send one of the patient's prescriptions to them on WhatsApp as a PDF. prescription_id is the ID shown in the list, or 'latest'.", parameters: { type: "object", properties: { prescription_id: { type: "string" } }, required: ["prescription_id"] } } },
+  { type: "function", function: { name: "list_my_prescriptions", description: "List ALL of the patient's prescriptions with their appointment number and date, newest first.", parameters: { type: "object", properties: {}, required: [] } } },
+  { type: "function", function: { name: "send_prescription_pdf", description: "Send one of the patient's prescriptions to them on WhatsApp as a PDF. appointment_no is the appointment number shown in the list (like A-1234), or 'latest'.", parameters: { type: "object", properties: { appointment_no: { type: "string" } }, required: ["appointment_no"] } } },
   { type: "function", function: { name: "cancel_appointment", description: "Cancel an appointment after explicit patient confirmation.", parameters: { type: "object", properties: { appointment_id: { type: "string" } }, required: ["appointment_id"] } } },
   { type: "function", function: { name: "reschedule_appointment", description: "Reschedule an appointment to a new date/time.", parameters: { type: "object", properties: { appointment_id: { type: "string" }, new_date: { type: "string" }, new_time: { type: "string" } }, required: ["appointment_id", "new_date", "new_time"] } } },
 ];
 
 // The patient's own prescriptions: visits that have medicines on them, newest first.
-async function patientPrescriptionList(sb: any, patientId: string): Promise<{ id: string; procedure_date: string | null; date_not_recorded: boolean }[]> {
-  const { data: procs } = await sb.from("procedures").select("id, procedure_date, date_not_recorded").eq("patient_id", patientId).order("procedure_date", { ascending: false }).limit(500);
+async function patientPrescriptionList(sb: any, patientId: string): Promise<{ id: string; appointment_id: string | null; procedure_date: string | null; date_not_recorded: boolean }[]> {
+  const { data: procs } = await sb.from("procedures").select("id, appointment_id, procedure_date, date_not_recorded").eq("patient_id", patientId).order("procedure_date", { ascending: false }).limit(500);
   const visits: any[] = procs || [];
   const withMedicines = new Set<string>();
   for (let i = 0; i < visits.length; i += 100) {
@@ -98,14 +98,14 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const list = await patientPrescriptionList(sb, patientId);
       return JSON.stringify({
         count: list.length,
-        prescriptions: list.map((p) => ({ prescription_id: rxCode(p.id), date: p.date_not_recorded || !p.procedure_date ? "date not recorded" : formatIstDate(p.procedure_date) })),
+        prescriptions: list.map((p) => ({ appointment_no: appointmentNo(p), date: p.date_not_recorded || !p.procedure_date ? "date not recorded" : formatIstDate(p.procedure_date) })),
         note: list.length === 0 ? "No prescriptions on record." : "Newest first. Show every one.",
       });
     }
     case "send_prescription_pdf": {
       const list = await patientPrescriptionList(sb, patientId);
-      const pick = pickPrescription(list, String(args.prescription_id || ""));
-      if (!pick) return JSON.stringify({ success: false, error: "That prescription ID is not in this patient's list. Ask them to choose an ID from the list." });
+      const pick = pickPrescription(list, String(args.appointment_no || ""));
+      if (!pick) return JSON.stringify({ success: false, error: "That appointment number is not in this patient's list. Ask them to choose a number from the list." });
       const { data, error } = await sb.functions.invoke("generate-prescription-pdf", { body: { procedureId: pick.id, mode: "download" } });
       if (error || !data?.base64) {
         console.error("[whatsapp-webhook] prescription pdf failed:", error?.message || data?.error);
@@ -120,10 +120,10 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const { data: signed } = await sb.storage.from("procedure-attachments").createSignedUrl(path, 3600);
       if (!signed?.signedUrl) return JSON.stringify({ success: false, error: "Could not prepare the prescription right now." });
       const when = pick.date_not_recorded || !pick.procedure_date ? "date not recorded" : formatIstDate(pick.procedure_date);
-      const sid = await ctx.sendMedia(signed.signedUrl, `Your prescription (${when}, ID ${rxCode(pick.id)})\nThe Skin Clinic, Mangalore`);
+      const sid = await ctx.sendMedia(signed.signedUrl, `Your prescription (${when}, Appointment No ${appointmentNo(pick)})\nThe Skin Clinic, Mangalore`);
       if (!sid) return JSON.stringify({ success: false, error: "The document could not be sent on WhatsApp. Please ask them to call the clinic." });
-      await sb.from("whatsapp_conversations").insert({ patient_id: patientId, phone: ctx.phone, direction: "outbound", role: "assistant", content: `[Prescription PDF sent: ${when}, ID ${rxCode(pick.id)}]`, message_sid: sid });
-      return JSON.stringify({ success: true, sent: { prescription_id: rxCode(pick.id), date: when } });
+      await sb.from("whatsapp_conversations").insert({ patient_id: patientId, phone: ctx.phone, direction: "outbound", role: "assistant", content: `[Prescription PDF sent: ${when}, Appointment No ${appointmentNo(pick)}]`, message_sid: sid });
+      return JSON.stringify({ success: true, sent: { appointment_no: appointmentNo(pick), date: when } });
     }
     case "cancel_appointment": {
       const { appointment_id } = args;
@@ -551,7 +551,7 @@ INTENT HANDLING — work out what the patient means, even from short, vague, or 
 - Clinic timings, address, directions, phone, email: answer from CLINIC INFORMATION above (include the Google Maps link for address/directions) and offer to book.
 - Prices, services, treatments, packages: give general guidance and suggest a consultation for an accurate quote.
 - Orders, shop, delivery: the clinic does not take orders on WhatsApp. Say so politely and give the clinic phone numbers.
-- Prescriptions: if they ask for their prescriptions, call list_my_prescriptions and show EVERY one as a numbered list with only the date and the prescription ID (for example "1. 12 Nov 2026 - ID 3F9A21BC"), then ask which one they want sent. If they name one (by ID, by its number in your list, by its date, or say "latest"), call send_prescription_pdf with that ID straight away - no further confirmation - and then tell them the PDF has been sent. Never describe or read out the medicines in the chat. If none exist, say so and give the clinic phone numbers.
+- Prescriptions: if they ask for their prescriptions, call list_my_prescriptions and show EVERY one as a numbered list with only the date and the appointment number (for example "1. 12 Nov 2026 - Appointment No A-1234"), then ask which one they want sent. If they name one (by appointment number, by its number in your list, by its date, or say "latest"), call send_prescription_pdf with that appointment number straight away - no further confirmation - and then tell them the PDF has been sent. Never describe or read out the medicines in the chat. If none exist, say so and give the clinic phone numbers.
 - Reports and other records: explain that clinic staff will share them and offer to pass on the request.
 - Complaints, feedback, or "I want to talk to someone": apologise briefly, thank them, and offer to connect them with the clinic team on ${CLINIC_PHONES_TEXT}.
 - Small talk / thanks: reply briefly and warmly, then offer a next step.

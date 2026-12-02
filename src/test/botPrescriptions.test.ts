@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { pickPrescription, rxCode, splitForWhatsApp } from "../../supabase/functions/_shared/prescription-ids";
+import { appointmentNo, pickPrescription, shortNumFromUuid, splitForWhatsApp } from "../../supabase/functions/_shared/prescription-ids";
 
 const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
 const caseBody = (name: string) => {
@@ -9,30 +9,45 @@ const caseBody = (name: string) => {
 };
 
 const list = [
-  { id: "3f9a21bc-1111-4111-8111-111111111111", procedure_date: "2026-11-20" },
-  { id: "a0b1c2d3-2222-4222-8222-222222222222", procedure_date: "2026-10-02" },
-  { id: "a0b1ffff-3333-4333-8333-333333333333", procedure_date: "2026-09-01" },
+  { id: "3f9a21bc-1111-4111-8111-111111111111", appointment_id: "0000007b-aaaa-4aaa-8aaa-aaaaaaaaaaaa", procedure_date: "2026-11-20" },
+  { id: "a0b1c2d3-2222-4222-8222-222222222222", appointment_id: null, procedure_date: "2026-10-02" },
+  { id: "5c5c5c5c-3333-4333-8333-333333333333", appointment_id: "0000009c-bbbb-4bbb-8bbb-bbbbbbbbbbbb", procedure_date: "2026-09-01" },
 ];
 
-describe("prescription IDs", () => {
-  it("shows the first 8 characters of the visit id, in capitals", () => {
-    expect(rxCode(list[0].id)).toBe("3F9A21BC");
+describe("appointment numbers", () => {
+  it("is the number printed on the prescription: A- and four digits from the appointment id", () => {
+    // 0x0000007b = 123
+    expect(appointmentNo(list[0])).toBe("A-0123");
   });
-  it("finds a prescription by its ID however it is typed", () => {
-    for (const ref of ["3F9A21BC", "3f9a21bc", "Rx-3F9A21BC", "#3F9A 21BC", "3f9a21"]) {
-      expect(pickPrescription(list, ref)?.id, ref).toBe(list[0].id);
+  it("falls back to the visit's own id when the visit has no appointment", () => {
+    // 0xa0b1c2d3 mod 10000 = 4307
+    expect(appointmentNo(list[1])).toBe("A-4307");
+  });
+  it("is worked out exactly as the prescription document works it out", () => {
+    const pdf = readFileSync("supabase/functions/generate-prescription-pdf/index.ts", "utf8");
+    expect(pdf).toContain("const hex = uuid.replace(/-/g, \"\").slice(0, 8) || \"0\";");
+    expect(pdf).toContain("const number = Number.parseInt(hex, 16) % Math.pow(10, digits);");
+    expect(pdf).toContain("`A-${shortNumFromUuid(procedure.appointment_id || procedure.id, 4)}`");
+    expect(shortNumFromUuid("0000007b-0000-0000-0000-000000000000", 4)).toBe("0123");
+  });
+  it("finds a prescription by its number however it is typed", () => {
+    for (const ref of ["A-4307", "a4307", "#4307", "4307", "A 4307"]) {
+      expect(pickPrescription(list, ref)?.id, ref).toBe(list[1].id);
     }
+    expect(pickPrescription(list, "123")?.id).toBe(list[0].id); // leading zero left off
   });
   it("'latest' is the newest one", () => {
     expect(pickPrescription(list, "latest")?.id).toBe(list[0].id);
     expect(pickPrescription(list, "Last")?.id).toBe(list[0].id);
   });
-  it("does not guess when an ID is too short, shared by two, or not in the list", () => {
-    expect(pickPrescription(list, "3F")).toBeNull();
-    expect(pickPrescription(list, "A0B1")).toBeNull(); // fits two
-    expect(pickPrescription(list, "ZZZZZZZZ")).toBeNull();
-    expect(pickPrescription([], "latest")).toBeNull();
+  it("does not guess when a number is not in the list, or two prescriptions share it", () => {
+    expect(pickPrescription(list, "A-9999")).toBeNull();
     expect(pickPrescription(list, "")).toBeNull();
+    expect(pickPrescription(list, "hello")).toBeNull();
+    expect(pickPrescription(list, "12345")).toBeNull();
+    expect(pickPrescription([], "latest")).toBeNull();
+    const twin = { id: "ffffffff-4444-4444-8444-444444444444", appointment_id: "0000007b-cccc-4ccc-8ccc-cccccccccccc", procedure_date: "2026-08-01" };
+    expect(pickPrescription([...list, twin], "A-0123")).toBeNull(); // fits two
   });
 });
 
@@ -41,7 +56,7 @@ describe("long replies", () => {
     expect(splitForWhatsApp("hello")).toEqual(["hello"]);
   });
   it("splits a long list at line breaks and loses nothing", () => {
-    const lines = Array.from({ length: 80 }, (_, i) => `${i + 1}. 12 Nov 2026 - ID 3F9A21BC`);
+    const lines = Array.from({ length: 80 }, (_, i) => `${i + 1}. 12 Nov 2026 - Appointment No A-0123`);
     const text = lines.join("\n");
     const parts = splitForWhatsApp(text, 400);
     expect(parts.length).toBeGreaterThan(1);
@@ -81,6 +96,7 @@ describe("the bot's prescription tools", () => {
   });
   it("tells the AI to list every prescription, and to send one without asking again", () => {
     expect(src).toContain("show EVERY one");
+    expect(src).toContain("appointment number");
     expect(src).toContain("no further confirmation");
     expect(src).toContain("Never describe or read out the medicines");
   });
