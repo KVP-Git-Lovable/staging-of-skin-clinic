@@ -35,6 +35,27 @@ describe("India time for the bot's appointments", () => {
   });
 });
 
+import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../../supabase/functions/_shared/appointment-status";
+import { ALL_APPOINTMENT_STATUSES, MANUAL_APPOINTMENT_STATUSES } from "../lib/appointmentStatus";
+
+describe("appointment status in the bot", () => {
+  it("a booking or change made on WhatsApp is Reserved, a status the app really has", () => {
+    expect(BOT_BOOKED_STATUS).toBe("Reserved");
+    expect(MANUAL_APPOINTMENT_STATUSES).toContain(BOT_BOOKED_STATUS);
+    expect(src).toContain("status: BOT_BOOKED_STATUS");
+    expect(src).not.toContain('status: "Scheduled"');
+    expect(src).not.toContain('status: "Rescheduled"');
+  });
+  it("counts a past Confirmed appointment as a visit, but not Reserved, Cancelled or No Show", () => {
+    expect([...PAST_VISIT_STATUSES].sort()).toEqual(["Checked In", "Completed", "Confirmed"]);
+    for (const s of PAST_VISIT_STATUSES) expect(ALL_APPOINTMENT_STATUSES).toContain(s);
+    for (const s of ["Reserved", "Cancelled", "No Show"]) expect(PAST_VISIT_STATUSES as readonly string[]).not.toContain(s);
+  });
+  it("tells the patient a booking is only reserved until the clinic calls", () => {
+    expect(src).toContain("only RESERVED");
+  });
+});
+
 describe("past visits", () => {
   const past = caseBody("list_past_appointments");
   it("is offered to the AI as a tool", () => {
@@ -42,7 +63,7 @@ describe("past visits", () => {
   });
   it("shows only this patient's completed visits, newest first, at most 5", () => {
     expect(past).toContain('.eq("patient_id", patientId)');
-    expect(past).toContain('.eq("status", "Completed")');
+    expect(past).toContain('.in("status", [...PAST_VISIT_STATUSES])');
     expect(past).toContain('.lt("start_time", new Date().toISOString())');
     expect(past).toContain('.order("start_time", { ascending: false })');
     expect(past).toContain(".limit(5)");
@@ -55,6 +76,6 @@ describe("past visits", () => {
   });
   it("the instructions tell the AI how to show it", () => {
     expect(src).toContain("use list_past_appointments");
-    expect(src).toContain("last 5 completed visits");
+    expect(src).toContain("last 5 past visits");
   });
 });

@@ -3,6 +3,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
+import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../_shared/appointment-status.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
@@ -29,7 +30,7 @@ const tools = [
   { type: "function", function: { name: "check_doctor_availability", description: "Check if a doctor is available at a date/time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
   { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, service: { type: "string" } }, required: ["doctor_id", "date", "time", "service"] } } },
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
-  { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 completed (past) appointments, most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
+  { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 past visits (appointments that were completed, checked in, or confirmed and whose time has passed), most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "cancel_appointment", description: "Cancel an appointment after explicit patient confirmation.", parameters: { type: "object", properties: { appointment_id: { type: "string" } }, required: ["appointment_id"] } } },
   { type: "function", function: { name: "reschedule_appointment", description: "Reschedule an appointment to a new date/time.", parameters: { type: "object", properties: { appointment_id: { type: "string" }, new_date: { type: "string" }, new_time: { type: "string" } }, required: ["appointment_id", "new_date", "new_time"] } } },
 ];
@@ -61,7 +62,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const startDate = istDateTime(date, time);
       if (!startDate) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
       const endDate = new Date(startDate.getTime() + 30 * 60000);
-      const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: "Scheduled", source: "whatsapp" }).select("id, start_time").single();
+      const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: BOT_BOOKED_STATUS, source: "whatsapp" }).select("id, start_time").single();
       if (error) return JSON.stringify({ success: false, error: error.message });
       return JSON.stringify({ success: true, appointment: { id: appt.id, date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time), service } });
     }
@@ -72,7 +73,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     case "list_past_appointments": {
       // Only this patient's own completed visits, newest first, and only what a patient may be told:
       // when, which service, which doctor. No notes, prices or payments.
-      const { data } = await sb.from("appointments").select("id, service, start_time, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).eq("status", "Completed").lt("start_time", new Date().toISOString()).order("start_time", { ascending: false }).limit(5);
+      const { data } = await sb.from("appointments").select("id, service, start_time, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).in("status", [...PAST_VISIT_STATUSES]).lt("start_time", new Date().toISOString()).order("start_time", { ascending: false }).limit(5);
       return JSON.stringify({ past_appointments: (data || []).map((a: any) => ({ service: a.service || "Consultation", date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })), note: (data || []).length === 0 ? "No completed visits on record." : "Last 5 completed visits only." });
     }
     case "cancel_appointment": {
@@ -91,7 +92,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const newStart = istDateTime(new_date, new_time);
       if (!newStart) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
       const newEnd = new Date(newStart.getTime() + 30 * 60000);
-      const { error } = await sb.from("appointments").update({ start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: "Rescheduled" }).eq("id", appointment_id);
+      const { error } = await sb.from("appointments").update({ start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: BOT_BOOKED_STATUS }).eq("id", appointment_id);
       if (error) return JSON.stringify({ success: false, error: error.message });
       return JSON.stringify({ success: true, new_date: formatIstDate(newStart), new_time: formatIstTime(newStart) });
     }
@@ -492,11 +493,11 @@ ${clinicInfoPrompt()}
 
 You can help patients:
 - Book, cancel, or reschedule appointments
-- View their last 5 completed visits (past appointments)
+- View their last 5 past visits
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
 - Reschedule / cancel / book: if they have exactly one upcoming appointment, assume they mean that one (state which one you mean). If several, list them and ask which.
-- Past visits / appointment history: use list_past_appointments and show it as a short numbered list (date, time, service, doctor). Only the last 5 completed visits are available; say so if they ask for more, and offer the clinic phone numbers. Never show notes, prices or payments.
+- Past visits / appointment history: use list_past_appointments and show it as a short numbered list (date, time, service, doctor). Only the last 5 past visits are available; say so if they ask for more, and offer the clinic phone numbers. Never show notes, prices or payments.
 - Clinic timings, address, directions, phone, email: answer from CLINIC INFORMATION above (include the Google Maps link for address/directions) and offer to book.
 - Prices, services, treatments, packages: give general guidance and suggest a consultation for an accurate quote.
 - Orders, shop, delivery: the clinic does not take orders on WhatsApp. Say so politely and give the clinic phone numbers.
@@ -518,6 +519,7 @@ GUIDELINES:
 6. For appointments: use list_doctors, then check_doctor_availability, then confirm, then book_appointment.
 7. Do not offer to place or track orders.
 8. Always end with a clear next step or question so the conversation can continue.
+8a. A new booking, or a changed appointment, is only RESERVED. Tell the patient the clinic team will call to confirm it, and that it is not confirmed until then.
 9. If a request is outside what you can do, say so plainly and give the clinic numbers ${CLINIC_PHONES_TEXT}.`;
 
     const aiMessages: any[] = [{ role: "system", content: systemPrompt }, ...historyMessages, { role: "user", content: userBody }];
