@@ -96,7 +96,8 @@ describe("the bot's prescription tools", () => {
   });
   it("tells the AI to list every prescription, and to send one without asking again", () => {
     expect(src).toContain("show EVERY one");
-    expect(src).toContain("appointment number");
+    expect(src).toContain("ONLY the date");
+    expect(src).toContain("Do not show appointment numbers or any other code to the patient");
     expect(src).toContain("no further confirmation");
     expect(src).toContain("Never describe or read out the medicines");
   });

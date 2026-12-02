@@ -99,7 +99,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       return JSON.stringify({
         count: list.length,
         prescriptions: list.map((p) => ({ appointment_no: appointmentNo(p), date: p.date_not_recorded || !p.procedure_date ? "date not recorded" : formatIstDate(p.procedure_date) })),
-        note: list.length === 0 ? "No prescriptions on record." : "Newest first. Show every one.",
+        note: list.length === 0 ? "No prescriptions on record." : "Newest first. Show every one, with the date only. appointment_no is for your use in send_prescription_pdf, not for the patient.",
       });
     }
     case "send_prescription_pdf": {
@@ -120,7 +120,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const { data: signed } = await sb.storage.from("procedure-attachments").createSignedUrl(path, 3600);
       if (!signed?.signedUrl) return JSON.stringify({ success: false, error: "Could not prepare the prescription right now." });
       const when = pick.date_not_recorded || !pick.procedure_date ? "date not recorded" : formatIstDate(pick.procedure_date);
-      const sid = await ctx.sendMedia(signed.signedUrl, `Your prescription (${when}, Appointment No ${appointmentNo(pick)})\nThe Skin Clinic, Mangalore`);
+      const sid = await ctx.sendMedia(signed.signedUrl, `Your prescription (${when})\nThe Skin Clinic, Mangalore`);
       if (!sid) return JSON.stringify({ success: false, error: "The document could not be sent on WhatsApp. Please ask them to call the clinic." });
       await sb.from("whatsapp_conversations").insert({ patient_id: patientId, phone: ctx.phone, direction: "outbound", role: "assistant", content: `[Prescription PDF sent: ${when}, Appointment No ${appointmentNo(pick)}]`, message_sid: sid });
       return JSON.stringify({ success: true, sent: { appointment_no: appointmentNo(pick), date: when } });
@@ -551,7 +551,7 @@ INTENT HANDLING — work out what the patient means, even from short, vague, or 
 - Clinic timings, address, directions, phone, email: answer from CLINIC INFORMATION above (include the Google Maps link for address/directions) and offer to book.
 - Prices, services, treatments, packages: give general guidance and suggest a consultation for an accurate quote.
 - Orders, shop, delivery: the clinic does not take orders on WhatsApp. Say so politely and give the clinic phone numbers.
-- Prescriptions: if they ask for their prescriptions, call list_my_prescriptions and show EVERY one as a numbered list with only the date and the appointment number (for example "1. 12 Nov 2026 - Appointment No A-1234"), then ask which one they want sent. If they name one (by appointment number, by its number in your list, by its date, or say "latest"), call send_prescription_pdf with that appointment number straight away - no further confirmation - and then tell them the PDF has been sent. Never describe or read out the medicines in the chat. If none exist, say so and give the clinic phone numbers.
+- Prescriptions: if they ask for their prescriptions, call list_my_prescriptions and show EVERY one as a numbered list with ONLY the date (for example "1. 12 Nov 2026"). Do not show appointment numbers or any other code to the patient. Then ask which one they want sent. If they name one (by its number in your list or by its date) or say "latest", call send_prescription_pdf with that prescription's appointment_no from the tool result straight away - no further confirmation - and then tell them the PDF has been sent. If two prescriptions share a date, list both and ask them to choose by the list number. Never describe or read out the medicines in the chat. If none exist, say so and give the clinic phone numbers.
 - Reports and other records: explain that clinic staff will share them and offer to pass on the request.
 - Complaints, feedback, or "I want to talk to someone": apologise briefly, thank them, and offer to connect them with the clinic team on ${CLINIC_PHONES_TEXT}.
 - Small talk / thanks: reply briefly and warmly, then offer a next step.
