@@ -3,6 +3,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
+import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
@@ -28,6 +29,7 @@ const tools = [
   { type: "function", function: { name: "check_doctor_availability", description: "Check if a doctor is available at a date/time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
   { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, service: { type: "string" } }, required: ["doctor_id", "date", "time", "service"] } } },
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
+  { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 completed (past) appointments, most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "cancel_appointment", description: "Cancel an appointment after explicit patient confirmation.", parameters: { type: "object", properties: { appointment_id: { type: "string" } }, required: ["appointment_id"] } } },
   { type: "function", function: { name: "reschedule_appointment", description: "Reschedule an appointment to a new date/time.", parameters: { type: "object", properties: { appointment_id: { type: "string" }, new_date: { type: "string" }, new_time: { type: "string" } }, required: ["appointment_id", "new_date", "new_time"] } } },
 ];
@@ -40,9 +42,11 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     }
     case "check_doctor_availability": {
       const { doctor_id, date, time } = args;
-      const startDate = new Date(`${date}T${time}:00`);
+      const startDate = istDateTime(date, time);
+      if (!startDate) return JSON.stringify({ available: false, reason: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
       const endDate = new Date(startDate.getTime() + 30 * 60000);
-      const { data: conflicts } = await sb.from("appointments").select("id, start_time, end_time, status").eq("staff_id", doctor_id).gte("start_time", `${date}T00:00:00`).lte("start_time", `${date}T23:59:59`).neq("status", "Cancelled");
+      const day = istDayBounds(date);
+      const { data: conflicts } = await sb.from("appointments").select("id, start_time, end_time, status").eq("staff_id", doctor_id).gte("start_time", day.start).lte("start_time", day.end).neq("status", "Cancelled");
       const hasConflict = (conflicts || []).some((appt: any) => {
         const aStart = new Date(appt.start_time).getTime();
         const aEnd = new Date(appt.end_time).getTime();
@@ -54,15 +58,22 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     }
     case "book_appointment": {
       const { doctor_id, date, time, service } = args;
-      const startDate = new Date(`${date}T${time}:00`);
+      const startDate = istDateTime(date, time);
+      if (!startDate) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
       const endDate = new Date(startDate.getTime() + 30 * 60000);
       const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: "Scheduled", source: "whatsapp" }).select("id, start_time").single();
       if (error) return JSON.stringify({ success: false, error: error.message });
-      return JSON.stringify({ success: true, appointment: { id: appt.id, date: new Date(appt.start_time).toLocaleDateString("en-IN"), time: new Date(appt.start_time).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }), service } });
+      return JSON.stringify({ success: true, appointment: { id: appt.id, date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time), service } });
     }
     case "list_patient_appointments": {
       const { data } = await sb.from("appointments").select("id, service, start_time, status, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).gte("start_time", new Date().toISOString()).neq("status", "Cancelled").order("start_time", { ascending: true }).limit(10);
-      return JSON.stringify({ upcoming_appointments: (data || []).map((a: any) => ({ id: a.id, service: a.service, date: new Date(a.start_time).toLocaleDateString("en-IN"), time: new Date(a.start_time).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }), status: a.status, doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })) });
+      return JSON.stringify({ upcoming_appointments: (data || []).map((a: any) => ({ id: a.id, service: a.service, date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), status: a.status, doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })) });
+    }
+    case "list_past_appointments": {
+      // Only this patient's own completed visits, newest first, and only what a patient may be told:
+      // when, which service, which doctor. No notes, prices or payments.
+      const { data } = await sb.from("appointments").select("id, service, start_time, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).eq("status", "Completed").lt("start_time", new Date().toISOString()).order("start_time", { ascending: false }).limit(5);
+      return JSON.stringify({ past_appointments: (data || []).map((a: any) => ({ service: a.service || "Consultation", date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })), note: (data || []).length === 0 ? "No completed visits on record." : "Last 5 completed visits only." });
     }
     case "cancel_appointment": {
       const { appointment_id } = args;
@@ -77,11 +88,12 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const { appointment_id, new_date, new_time } = args;
       const { data: appt } = await sb.from("appointments").select("id, patient_id, status").eq("id", appointment_id).single();
       if (!appt || appt.patient_id !== patientId) return JSON.stringify({ success: false, error: "Appointment not found." });
-      const newStart = new Date(`${new_date}T${new_time}:00`);
+      const newStart = istDateTime(new_date, new_time);
+      if (!newStart) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
       const newEnd = new Date(newStart.getTime() + 30 * 60000);
       const { error } = await sb.from("appointments").update({ start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: "Rescheduled" }).eq("id", appointment_id);
       if (error) return JSON.stringify({ success: false, error: error.message });
-      return JSON.stringify({ success: true, new_date: newStart.toLocaleDateString("en-IN"), new_time: newStart.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) });
+      return JSON.stringify({ success: true, new_date: formatIstDate(newStart), new_time: formatIstTime(newStart) });
     }
     case "list_shop_products": {
       const { category } = args;
@@ -462,7 +474,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       console.error("[whatsapp-webhook] upcoming fetch failed", e);
     }
 
-    const today = new Date().toLocaleDateString("en-IN", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+    const today = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", year: "numeric", month: "long", day: "numeric" });
     const systemPrompt = `You are the WhatsApp assistant of The Skin Clinic, a dermatology clinic in Mangalore. Never use any other name for yourself; if asked who you are, say you are The Skin Clinic's assistant. You are chatting with ${patientName} via WhatsApp. Today is ${today}.
 
 PATIENT PROFILE:
@@ -480,10 +492,11 @@ ${clinicInfoPrompt()}
 
 You can help patients:
 - Book, cancel, or reschedule appointments
-- View their appointment history
+- View their last 5 completed visits (past appointments)
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
 - Reschedule / cancel / book: if they have exactly one upcoming appointment, assume they mean that one (state which one you mean). If several, list them and ask which.
+- Past visits / appointment history: use list_past_appointments and show it as a short numbered list (date, time, service, doctor). Only the last 5 completed visits are available; say so if they ask for more, and offer the clinic phone numbers. Never show notes, prices or payments.
 - Clinic timings, address, directions, phone, email: answer from CLINIC INFORMATION above (include the Google Maps link for address/directions) and offer to book.
 - Prices, services, treatments, packages: give general guidance and suggest a consultation for an accurate quote.
 - Orders, shop, delivery: the clinic does not take orders on WhatsApp. Say so politely and give the clinic phone numbers.
