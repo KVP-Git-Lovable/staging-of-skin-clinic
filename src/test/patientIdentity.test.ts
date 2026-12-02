@@ -194,7 +194,7 @@ describe("the bot politely refuses business and internal questions", () => {
   it("gives the AI no tool that can read money, reports or other patients", () => {
     const tools = src.slice(src.indexOf("const tools = ["), src.indexOf("];", src.indexOf("const tools = [")));
     const names = [...tools.matchAll(/name: "([a-z_]+)"/g)].map((m) => m[1]).sort();
-    expect(names).toEqual(["book_appointment", "cancel_appointment", "check_doctor_availability", "list_doctors", "list_past_appointments", "list_patient_appointments", "reschedule_appointment"]);
+    expect(names).toEqual(["book_appointment", "cancel_appointment", "check_doctor_availability", "list_doctors", "list_my_prescriptions", "list_past_appointments", "list_patient_appointments", "reschedule_appointment", "send_prescription_pdf"]);
   });
   it("does not list the admin as someone to book", () => {
     expect(src).toContain('.eq("is_active", true).neq("role", "Admin")');
