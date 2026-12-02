@@ -156,6 +156,12 @@ describe("the bot never diagnoses", () => {
     expect(src).toContain("${medicalRules(CLINIC_PHONES_TEXT)}");
     expect(src.indexOf("${medicalRules(CLINIC_PHONES_TEXT)}")).toBeLessThan(src.indexOf("GUIDELINES:"));
   });
+  it("uses no face emoji in the reaction reply example", () => {
+    const rules = medicalRules("+91 96201 23030");
+    const example = rules.slice(rules.indexOf("Example:"), rules.indexOf("8. Every health"));
+    expect(example).not.toMatch(/[\u{1F600}-\u{1F64F}]/u);
+    expect(example).toContain("I'm really sorry to hear that.");
+  });
   it("covers diagnosis, medicines, photos, results, emergencies and offering a doctor", () => {
     const r = medicalRules("+91 96201 23030 / +91 63607 53030").toLowerCase();
     for (const word of ["never diagnose", "medicines", "photo", "promise results", "i'm really sorry", "call us right away", "+91 96201 23030", "108", "consultation", "pregnan"]) {
