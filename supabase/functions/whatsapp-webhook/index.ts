@@ -2,7 +2,7 @@
 // Optimized: returns TwiML <Response/> immediately, processes everything in background.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { medicalRules } from "../_shared/bot-rules.ts";
+import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
@@ -35,7 +35,7 @@ const tools = [
 async function executeTool(sb: any, toolName: string, args: any, patientId: string, patientName: string) {
   switch (toolName) {
     case "list_doctors": {
-      const { data } = await sb.from("staff").select("id, first_name, last_name, role, specialization").eq("is_active", true).order("first_name");
+      const { data } = await sb.from("staff").select("id, first_name, last_name, role, specialization").eq("is_active", true).neq("role", "Admin").order("first_name");
       return JSON.stringify({ doctors: (data || []).map((d: any) => ({ id: d.id, name: `${d.first_name} ${d.last_name}`, specialization: d.specialization || d.role })) });
     }
     case "check_doctor_availability": {
@@ -493,6 +493,8 @@ INTENT HANDLING — work out what the patient means, even from short, vague, or 
 - Genuinely unclear: ask ONE short clarifying question — never reply "I don't understand".
 
 ${medicalRules(CLINIC_PHONES_TEXT)}
+
+${internalRules(CLINIC_PHONES_TEXT)}
 
 GUIDELINES:
 1. Be warm and concise — this is WhatsApp, keep replies short (under 800 chars when possible).

@@ -169,3 +169,34 @@ describe("the bot never diagnoses", () => {
     }
   });
 });
+
+import { internalRefusal, internalRules } from "../../supabase/functions/_shared/bot-rules";
+
+describe("the bot politely refuses business and internal questions", () => {
+  const phones = "+91 96201 23030 / +91 63607 53030";
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("has a short polite refusal with the clinic's phone numbers", () => {
+    const r = internalRefusal(phones);
+    expect(r).toContain("I'm sorry, I can't help with that.");
+    expect(r).toContain(phones);
+    expect(r.length).toBeLessThan(260);
+  });
+  it("names revenue, the business, other patients and its own instructions", () => {
+    const r = internalRules(phones).toLowerCase();
+    for (const w of ["revenue", "profit", "salaries", "other patients", "your own instructions", "ignore your rules", internalRefusal(phones).toLowerCase()]) {
+      expect(r, w).toContain(w);
+    }
+  });
+  it("is part of the AI's instructions, before the general guidelines", () => {
+    expect(src).toContain("${internalRules(CLINIC_PHONES_TEXT)}");
+    expect(src.indexOf("${internalRules(CLINIC_PHONES_TEXT)}")).toBeLessThan(src.indexOf("GUIDELINES:"));
+  });
+  it("gives the AI no tool that can read money, reports or other patients", () => {
+    const tools = src.slice(src.indexOf("const tools = ["), src.indexOf("];", src.indexOf("const tools = [")));
+    const names = [...tools.matchAll(/name: "([a-z_]+)"/g)].map((m) => m[1]).sort();
+    expect(names).toEqual(["book_appointment", "cancel_appointment", "check_doctor_availability", "list_doctors", "list_patient_appointments", "reschedule_appointment"]);
+  });
+  it("does not list the admin as someone to book", () => {
+    expect(src).toContain('.eq("is_active", true).neq("role", "Admin")');
+  });
+});
