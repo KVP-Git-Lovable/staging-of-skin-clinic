@@ -62,6 +62,7 @@ const AgenticMarketing = lazyWithReload(() => import("./pages/communications/Age
 const VoiceCenter = lazyWithReload(() => import("./pages/communications/VoiceCenter"));
 const EmailCenter = lazyWithReload(() => import("./pages/communications/EmailCenter"));
 const CommunicationsCalendar = lazyWithReload(() => import("./pages/communications/CommunicationsCalendar"));
+const BlogAgent = lazyWithReload(() => import("./pages/communications/BlogAgent"));
 const JourneyBuilder = lazyWithReload(() => import("./pages/communications/JourneyBuilder"));
 const JourneyCanvas = lazyWithReload(() => import("./pages/communications/JourneyCanvas"));
 const JourneyAnalytics = lazyWithReload(() => import("./pages/communications/JourneyAnalytics"));
@@ -325,6 +326,7 @@ const App = () => (
                     <Route path="/communications/voice" element={<ProtectedRoute moduleKey="communications"><VoiceCenter /></ProtectedRoute>} />
                     <Route path="/communications/email" element={<ProtectedRoute moduleKey="communications"><EmailCenter /></ProtectedRoute>} />
                     <Route path="/communications/calendar" element={<ProtectedRoute moduleKey="communications"><CommunicationsCalendar /></ProtectedRoute>} />
+                    <Route path="/communications/blog-agent" element={<ProtectedRoute moduleKey="communications"><BlogAgent /></ProtectedRoute>} />
                     <Route path="/communications/agentic-marketing" element={<ProtectedRoute moduleKey="agentic_marketing"><AgenticMarketing /></ProtectedRoute>} />
                     <Route path="/communications/journeys" element={<ProtectedRoute moduleKey="communications"><JourneyBuilder /></ProtectedRoute>} />
                     <Route path="/communications/journeys/:id/analytics" element={<ProtectedRoute moduleKey="communications"><JourneyAnalytics /></ProtectedRoute>} />
