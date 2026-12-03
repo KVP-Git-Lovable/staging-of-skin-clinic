@@ -222,11 +222,11 @@ describe("the nested group is wired to its own state", () => {
 });
 
 describe("the groups that were not asked about", () => {
-  it("Communications Center is untouched", () => {
+  it("Communications Center has only the Blog Agent link added", () => {
     sidebarAt("/communications/whatsapp");
     const group = screen.getByText("Communications Center").closest("li")!;
-    // 7 in production, plus Agentic Marketing, which exists only in staging.
-    expect(group.querySelectorAll("a[href]")).toHaveLength(8);
+    // 7 in production, plus Agentic Marketing (staging only) and Blog Agent.
+    expect(group.querySelectorAll("a[href]")).toHaveLength(9);
   });
 
   it("Employees is untouched", () => {
