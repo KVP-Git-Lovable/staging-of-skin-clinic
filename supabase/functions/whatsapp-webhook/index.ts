@@ -5,6 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../_shared/appointment-status.ts";
+import { checkSlot, formatMinutes, freeSlotMinutes, istParts, nextFreeMinutes, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
@@ -28,8 +29,9 @@ const twimlResponse = () =>
 // The clinic does not take orders on WhatsApp, so the shop/order tools are not offered to the AI.
 const tools = [
   { type: "function", function: { name: "list_doctors", description: "List all available doctors/practitioners.", parameters: { type: "object", properties: {}, required: [] } } },
-  { type: "function", function: { name: "check_doctor_availability", description: "Check if a doctor is available at a date/time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
-  { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, service: { type: "string" } }, required: ["doctor_id", "date", "time", "service"] } } },
+  { type: "function", function: { name: "find_free_slots", description: "List the free appointment times on one day. doctor_id may be 'any' to check every doctor. part_of_day (optional): morning, afternoon or evening. Use this when the patient has not chosen an exact time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, part_of_day: { type: "string", description: "morning, afternoon or evening" } }, required: ["doctor_id", "date"] } } },
+  { type: "function", function: { name: "check_doctor_availability", description: "Check whether a doctor can take an appointment at a date/time. Applies every clinic rule (open days, 10:00 AM to 7:15 PM, quarter-hour times, the doctor's hours, no past times, no double booking). If not available it returns the reason and the next free times.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
+  { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient. concern is the patient's primary concern in their own words (saved in the Investigation field).", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, concern: { type: "string" }, service: { type: "string", description: "Optional. Defaults to Consultation." } }, required: ["doctor_id", "date", "time"] } } },
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 past visits (appointments that were completed, checked in, or confirmed and whose time has passed), most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_my_prescriptions", description: "List ALL of the patient's prescriptions with their appointment number and date, newest first.", parameters: { type: "object", properties: {}, required: [] } } },
@@ -53,36 +55,92 @@ async function patientPrescriptionList(sb: any, patientId: string): Promise<{ id
 
 type ToolContext = { phone: string; sendMedia: (url: string, caption: string) => Promise<string | null> };
 
+// ---------- Booking rules helpers ----------
+/** Shown as "Source: WhatsApp Bot" on the appointment in the app. */
+const BOT_SOURCE = "WhatsApp Bot";
+const doctorLabel = (d: any) => `Dr. ${d.first_name} ${d.last_name}`.replace(/^Dr\. Dr\. /, "Dr. ");
+
+async function busyFor(sb: any, doctorId: string, ymd: string, excludeId?: string): Promise<Busy[]> {
+  const day = istDayBounds(ymd);
+  let q = sb.from("appointments").select("id, start_time, end_time").eq("staff_id", doctorId).gte("start_time", day.start).lte("start_time", day.end).neq("status", "Cancelled");
+  if (excludeId) q = q.neq("id", excludeId);
+  const { data } = await q;
+  return (data || []).map((a: any) => ({ start: new Date(a.start_time), end: new Date(a.end_time) }));
+}
+
+async function bookableDoctors(sb: any) {
+  const { data } = await sb.from("staff").select("id, first_name, last_name, role").eq("is_active", true).neq("role", "Admin").order("first_name");
+  return data || [];
+}
+
+/** Next free times for a doctor on a day, or null if the doctor does not exist. */
+async function slotsFor(sb: any, doctorId: string, ymd: string, excludeId?: string) {
+  const { data: doc } = await sb.from("staff").select("id, first_name, last_name").eq("id", doctorId).maybeSingle();
+  if (!doc) return null;
+  const name = doctorLabel(doc);
+  const busy = await busyFor(sb, doctorId, ymd, excludeId);
+  return { name, free: freeSlotMinutes({ ymd, doctorName: name, busy, now: new Date() }) };
+}
+
 async function executeTool(sb: any, toolName: string, args: any, patientId: string, patientName: string, ctx: ToolContext) {
   switch (toolName) {
     case "list_doctors": {
       const { data } = await sb.from("staff").select("id, first_name, last_name, role, specialization").eq("is_active", true).neq("role", "Admin").order("first_name");
       return JSON.stringify({ doctors: (data || []).map((d: any) => ({ id: d.id, name: `${d.first_name} ${d.last_name}`, specialization: d.specialization || d.role })) });
     }
+    case "find_free_slots": {
+      const { doctor_id, date, part_of_day } = args;
+      const noon = istDateTime(date, "12:00");
+      if (!noon) return JSON.stringify({ error: "Please give the date as YYYY-MM-DD." });
+      if (istParts(noon).weekday === 0) return JSON.stringify({ closed: true, reason: "The clinic is closed on Sundays." });
+      const inPart = (m: number) => !part_of_day ? true : /morning/i.test(part_of_day) ? m < 12 * 60 : /afternoon/i.test(part_of_day) ? (m >= 12 * 60 && m < 17 * 60) : m >= 17 * 60;
+      const ids: string[] = doctor_id === "any" ? (await bookableDoctors(sb)).map((d: any) => d.id) : [doctor_id];
+      const out: any[] = [];
+      for (const id of ids) {
+        const r = await slotsFor(sb, id, date);
+        if (!r) continue;
+        const free = r.free.filter(inPart);
+        out.push({ doctor_id: id, doctor: r.name, free_times: free.slice(0, 8).map(formatMinutes), more_available: free.length > 8, none_in_that_part_of_day: free.length === 0 && r.free.length > 0 });
+      }
+      return JSON.stringify({ date, doctors: out });
+    }
     case "check_doctor_availability": {
       const { doctor_id, date, time } = args;
       const startDate = istDateTime(date, time);
       if (!startDate) return JSON.stringify({ available: false, reason: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
-      const endDate = new Date(startDate.getTime() + 30 * 60000);
-      const day = istDayBounds(date);
-      const { data: conflicts } = await sb.from("appointments").select("id, start_time, end_time, status").eq("staff_id", doctor_id).gte("start_time", day.start).lte("start_time", day.end).neq("status", "Cancelled");
-      const hasConflict = (conflicts || []).some((appt: any) => {
-        const aStart = new Date(appt.start_time).getTime();
-        const aEnd = new Date(appt.end_time).getTime();
-        return startDate.getTime() < aEnd && endDate.getTime() > aStart;
-      });
-      if (hasConflict) return JSON.stringify({ available: false, reason: "Doctor already booked at this time." });
-      const { data: staffInfo } = await sb.from("staff").select("first_name, last_name").eq("id", doctor_id).single();
-      return JSON.stringify({ available: true, doctor_name: staffInfo ? `${staffInfo.first_name} ${staffInfo.last_name}` : "Staff", date, time });
+      const r = await slotsFor(sb, doctor_id, date);
+      if (!r) return JSON.stringify({ available: false, reason: "Doctor not found." });
+      const busy = await busyFor(sb, doctor_id, date);
+      const res = checkSlot({ start: startDate, doctorName: r.name, busy, now: new Date() });
+      if (res.ok) return JSON.stringify({ available: true, doctor_name: r.name, date, time });
+      const asked = istParts(startDate).minutes;
+      const out: any = { available: false, reason: res.message, reason_code: res.code, doctor_name: r.name };
+      if (res.code !== "closed") out.next_free_times_with_this_doctor = nextFreeMinutes(r.free, asked, 2).map(formatMinutes);
+      if (res.code === "doctor_hours") {
+        const others: string[] = [];
+        for (const d of await bookableDoctors(sb)) {
+          if (d.id === doctor_id) continue;
+          const nm = doctorLabel(d);
+          if (checkSlot({ start: startDate, doctorName: nm, busy: await busyFor(sb, d.id, date), now: new Date() }).ok) others.push(nm);
+        }
+        out.other_doctors_free_at_that_time = others;
+      }
+      return JSON.stringify(out);
     }
     case "book_appointment": {
-      const { doctor_id, date, time, service } = args;
+      const { doctor_id, date, time, concern } = args;
+      const service = (args.service || "").trim() || "Consultation";
       const startDate = istDateTime(date, time);
       if (!startDate) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
-      const endDate = new Date(startDate.getTime() + 30 * 60000);
-      const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: BOT_BOOKED_STATUS, source: "whatsapp" }).select("id, start_time").single();
+      // Check again right before saving, in case someone took the slot while the patient was deciding.
+      const r = await slotsFor(sb, doctor_id, date);
+      if (!r) return JSON.stringify({ success: false, error: "Doctor not found." });
+      const res = checkSlot({ start: startDate, doctorName: r.name, busy: await busyFor(sb, doctor_id, date), now: new Date() });
+      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, next_free_times_with_this_doctor: res.code === "closed" ? [] : nextFreeMinutes(r.free, istParts(startDate).minutes, 2).map(formatMinutes) });
+      const endDate = new Date(startDate.getTime() + SLOT_MINUTES * 60000);
+      const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, reason_for_consultation: (concern || "").trim() || null, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: BOT_BOOKED_STATUS, source: BOT_SOURCE }).select("id, start_time").single();
       if (error) return JSON.stringify({ success: false, error: error.message });
-      return JSON.stringify({ success: true, appointment: { id: appt.id, date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time), service } });
+      return JSON.stringify({ success: true, appointment: { id: appt.id, doctor: r.name, date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time), concern: (concern || "").trim() || null } });
     }
     case "list_patient_appointments": {
       const { data } = await sb.from("appointments").select("id, service, start_time, status, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).gte("start_time", new Date().toISOString()).neq("status", "Cancelled").order("start_time", { ascending: true }).limit(10);
@@ -136,11 +194,16 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     }
     case "reschedule_appointment": {
       const { appointment_id, new_date, new_time } = args;
-      const { data: appt } = await sb.from("appointments").select("id, patient_id, status").eq("id", appointment_id).single();
+      const { data: appt } = await sb.from("appointments").select("id, patient_id, status, staff_id").eq("id", appointment_id).single();
       if (!appt || appt.patient_id !== patientId) return JSON.stringify({ success: false, error: "Appointment not found." });
       const newStart = istDateTime(new_date, new_time);
       if (!newStart) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
-      const newEnd = new Date(newStart.getTime() + 30 * 60000);
+      if (!appt.staff_id) return JSON.stringify({ success: false, error: "This appointment has no doctor yet. Please call the clinic to change it." });
+      const r = await slotsFor(sb, appt.staff_id, new_date, appointment_id);
+      if (!r) return JSON.stringify({ success: false, error: "Doctor not found." });
+      const res = checkSlot({ start: newStart, doctorName: r.name, busy: await busyFor(sb, appt.staff_id, new_date, appointment_id), now: new Date() });
+      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, next_free_times_with_this_doctor: res.code === "closed" ? [] : nextFreeMinutes(r.free, istParts(newStart).minutes, 2).map(formatMinutes) });
+      const newEnd = new Date(newStart.getTime() + SLOT_MINUTES * 60000);
       const { error } = await sb.from("appointments").update({ start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: BOT_BOOKED_STATUS }).eq("id", appointment_id);
       if (error) return JSON.stringify({ success: false, error: error.message });
       return JSON.stringify({ success: true, new_date: formatIstDate(newStart), new_time: formatIstTime(newStart) });
@@ -545,6 +608,17 @@ You can help patients:
 - Book, cancel, or reschedule appointments
 - View their last 5 past visits
 
+BOOKING AN APPOINTMENT
+- From the patient's message, pick out the day, the time, the doctor and the main concern. Ask ONLY for what is missing, one short question at a time. Work out dates from today's date (for example "4th Dec", "tomorrow", "Monday") and send them to the tools as YYYY-MM-DD and HH:MM (24 hour). "afternoon 3" or a bare "3" means 3 PM; "morning 10" means 10 AM.
+- Call list_doctors to get doctor ids. Say doctor names with "Dr." only for doctors; never invent a doctor.
+- If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
+- If the message is unclear (for example only "tomorrow afternoon", or only a day): ask which doctor they would like (list the doctors and "any doctor"). Then call find_free_slots and show that doctor's free times (at most 6). Do not guess times; offer only times a tool returned.
+- If the exact time is not available (already booked, the doctor is off, in the past, outside 10:00 AM to 7:15 PM, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." and offer the 2 next free times from next_free_times_with_this_doctor. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
+- Before booking, if you do not know the main concern, ask for it: "What is the main concern you would like to see the doctor about?" (for example Acne, Hair fall, Pigmentation, Skin allergy / rash, or their own words; they may skip it). Pass what they say as concern. Do not diagnose.
+- Then confirm in one short message: doctor, day, time and concern, and ask "Shall I book it?". Only after a yes, call book_appointment. If it says the time is no longer available, apologise and offer the next times it returns.
+- Do not mention how long the appointment is.
+- After booking say it is reserved and the clinic team will call to confirm. Never say it is confirmed.
+
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
 - Reschedule / cancel / book: if they have exactly one upcoming appointment, assume they mean that one (state which one you mean). If several, list them and ask which.
 - Past visits / appointment history: use list_past_appointments and show it as a short numbered list (date, time, service, doctor). Only the last 5 past visits are available; say so if they ask for more, and offer the clinic phone numbers. Never show notes, prices or payments.
@@ -567,7 +641,7 @@ GUIDELINES:
 3. Health questions: follow the MEDICAL QUESTIONS rules above exactly — general information only, never a diagnosis or a medicine, and offer a consultation.
 4. Always confirm before calling book_appointment, cancel_appointment, reschedule_appointment.
 5. Use numbered lists when showing options. Don't show raw UUIDs to the patient.
-6. For appointments: use list_doctors, then check_doctor_availability, then confirm, then book_appointment.
+6. For appointments follow BOOKING AN APPOINTMENT below.
 7. Do not offer to place or track orders.
 8. Always end with a clear next step or question so the conversation can continue.
 8a. A new booking, or a changed appointment, is only RESERVED. Tell the patient the clinic team will call to confirm it, and that it is not confirmed until then.
