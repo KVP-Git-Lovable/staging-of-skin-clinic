@@ -158,11 +158,132 @@ export function blogTitles(links: SiteLink[]): string[] {
   return out.slice(0, 40);
 }
 
+/** Turns a CSS colour (hex, rgb, hsl, oklch, or shadcn-style "220 14% 96%") into #rrggbb. Anything else gives null. */
+export function colourToHex(raw: string): string | null {
+  const v = raw.trim().toLowerCase().replace(/!important/, "").trim();
+  const to = (r: number, g: number, b: number, a = 1) => {
+    const ch = (x: number) => Math.max(0, Math.min(255, Math.round((x * a + 1 * (1 - a)) * 255)));
+    return `#${[r, g, b].map((x) => ch(x).toString(16).padStart(2, "0")).join("")}`;
+  };
+  const num = (x: string, scale = 1) => (x.endsWith("%") ? parseFloat(x) / 100 : parseFloat(x) / scale);
+  const alphaOf = (x?: string) => (x === undefined ? 1 : Math.max(0, Math.min(1, x.endsWith("%") ? parseFloat(x) / 100 : parseFloat(x))));
+  const hex = v.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split("").map((c) => c + c).join("") : hex[1];
+    return `#${h.slice(0, 6)}`;
+  }
+  const hsl = (h: number, sat: number, l: number, a: number) => {
+    const k = (n: number) => (n + h / 30) % 12;
+    const f = (n: number) => l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return to(f(0), f(8), f(4), a);
+  };
+  let m = v.match(/^rgba?\(\s*([\d.]+%?)[\s,]+([\d.]+%?)[\s,]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (m) return to(num(m[1], 255), num(m[2], 255), num(m[3], 255), alphaOf(m[4]));
+  m = v.match(/^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (m) return hsl(parseFloat(m[1]), parseFloat(m[2]) / 100, parseFloat(m[3]) / 100, alphaOf(m[4]));
+  m = v.match(/^([\d.]+)(?:deg)?\s+([\d.]+)%\s+([\d.]+)%$/);
+  if (m) return hsl(parseFloat(m[1]), parseFloat(m[2]) / 100, parseFloat(m[3]) / 100, 1);
+  m = v.match(/^oklch\(\s*([\d.]+%?)\s+([\d.]+%?)\s+([\d.]+|none)(?:deg)?(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
+  if (m) {
+    const L = num(m[1]);
+    const C = m[2].endsWith("%") ? (parseFloat(m[2]) / 100) * 0.4 : parseFloat(m[2]);
+    const hr = ((m[3] === "none" ? 0 : parseFloat(m[3])) * Math.PI) / 180;
+    const a = C * Math.cos(hr), b = C * Math.sin(hr);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const ss = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const lin = [4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * ss, -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * ss, -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * ss];
+    const g = lin.map((x) => { const c = Math.max(0, Math.min(1, x)); return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055; });
+    return to(g[0], g[1], g[2], alphaOf(m[4]));
+  }
+  return null;
+}
+
+/** Plain text of some HTML: no scripts, styles or tags. */
+const stripTags = (h: string) => decode(h.replace(/<(script|style|svg|noscript)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+
+/** Paths of up to `limit` real blog posts (not the blog index) found in the site's links. */
+export function blogPostPaths(links: SiteLink[], limit = 3): string[] {
+  const out: string[] = [];
+  for (const l of links) {
+    if (/(^|\/)(blogs?|journal|articles?|stories|posts?|news)\/[^/]+/i.test(l.path) && l.text.length >= 12 && !out.includes(l.path)) out.push(l.path);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+const median = (n: number[]) => (n.length ? [...n].sort((a, b) => a - b)[Math.floor((n.length - 1) / 2)] : 0);
+
+/** How the real blogs are built: length, number of sections, FAQ size, tables and lists. Counted, not guessed. */
+export function blogStats(pagesHtml: string[]) {
+  const rows: Array<{ words: number; sections: number; faq: number; intro: number; table: boolean; list: boolean }> = [];
+  for (const html of pagesHtml) {
+    const clean = html.replace(/<(script|style|svg|noscript)\b[\s\S]*?<\/\1>/gi, " ");
+    const art = clean.match(/<article\b[\s\S]*?<\/article>/i)?.[0] ?? clean.match(/<main\b[\s\S]*?<\/main>/i)?.[0] ?? clean;
+    const words = stripTags(art).split(" ").filter(Boolean).length;
+    if (words < 120) continue;
+    const heads = [...art.matchAll(/<h2\b[^>]*>([\s\S]*?)<\/h2>/gi)].map((m) => ({ at: m.index ?? 0, text: stripTags(m[1]) })).filter((h) => h.text);
+    const faqHead = heads.find((h) => /faq|frequently asked|common questions|questions (we|you)/i.test(h.text));
+    const faq = faqHead ? Math.min(10, [...art.slice(faqHead.at).matchAll(/<(h3|h4|dt|summary)\b/gi)].length) : 0;
+    const sections = heads.filter((h) => !/faq|frequently asked|common questions|related|more (articles|posts|blogs|stories)|keep reading|you (may|might) also/i.test(h.text)).length;
+    const beforeFirst = heads.length ? art.slice(0, heads[0].at) : art;
+    const intro = Math.min(4, [...beforeFirst.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)].filter((m) => stripTags(m[1]).split(" ").length > 6).length);
+    rows.push({ words, sections, faq, intro, table: /<table\b/i.test(art), list: /<(ul|ol)\b/i.test(art) });
+  }
+  if (!rows.length) return null;
+  return {
+    words: median(rows.map((r) => r.words)), sections: median(rows.map((r) => r.sections)), faq: median(rows.map((r) => r.faq)), intro: median(rows.map((r) => r.intro)),
+    table: rows.filter((r) => r.table).length * 2 >= rows.length, list: rows.filter((r) => r.list).length * 2 >= rows.length,
+  };
+}
+
+/** What one real blog page is made of, top to bottom, as short lines the AI can read. */
+export function layoutOutline(html: string) {
+  const clean = html.replace(/<(script|style|svg|noscript)\b[\s\S]*?<\/\1>/gi, " ");
+  const at = clean.search(/<body\b/i);
+  const body = at >= 0 ? clean.slice(at) : clean;
+  const navAt = body.search(/<(nav|header)\b/i);
+  const topText = navAt > 0 ? stripTags(body.slice(0, navAt)).slice(0, 160) : "";
+  const navHtml = body.match(/<nav\b[\s\S]*?<\/nav>/i)?.[0] ?? "";
+  const menu: string[] = [];
+  for (const m of navHtml.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const t = stripTags(m[1]);
+    if (t.length >= 2 && t.length <= 24 && !menu.some((x) => x.toLowerCase() === t.toLowerCase())) menu.push(t);
+    if (menu.length >= 6) break;
+  }
+  const ctas: string[] = [];
+  for (const m of body.matchAll(/<(a|button)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const t = stripTags(m[2]);
+    if (t.length >= 4 && t.length <= 40 && /book|appointment|consult|contact|whatsapp|call|enquir|visit|get in touch/i.test(t) && !ctas.includes(t)) ctas.push(t);
+    if (ctas.length >= 4) break;
+  }
+  const lines: string[] = [];
+  for (const m of body.matchAll(/<(header|nav|main|article|section|aside|footer|h1|h2)\b([^>]*)>/gi)) {
+    const cls = m[2].match(/\bclass=["']([^"']{0,100})/i)?.[1] ?? "";
+    const text = stripTags(body.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 500)).slice(0, 70);
+    lines.push(`<${m[1].toLowerCase()}${cls ? ` class="${cls}"` : ""}> ${text}`);
+    if (lines.length >= 40) break;
+  }
+  const text = stripTags(body);
+  return { topText, menu, ctas, lines, text: text.slice(0, 6000), hasLogo: /<img\b[^>]*logo/i.test(navHtml) };
+}
+
 /** Style clues from a page and its stylesheets: colours, fonts and logo candidates. */
 export function styleSignals(html: string, css: string, base: URL) {
   const themeColor = html.match(/<meta[^>]+name=["']theme-color["'][^>]*>/i)?.[0].match(/content=["']([^"']+)["']/i)?.[1] ?? "";
+  // Every colour the site names (--navy, --background, --primary ...), turned into #rrggbb whatever
+  // format the site wrote it in. Tailwind's built-in colour scales are skipped: they are not the brand.
   const vars: Record<string, string> = {};
-  for (const m of css.matchAll(/--(background|foreground|primary|secondary|accent|muted-foreground|muted|border|card)\s*:\s*([^;}{]+)/g)) if (!vars[m[1]]) vars[m[1]] = m[2].trim().slice(0, 60);
+  for (const m of css.matchAll(/--([a-z][a-z0-9-]{0,30})\s*:\s*([^;}{]+)/gi)) {
+    const name = m[1].toLowerCase();
+    if (vars[name] || /^(tw-|color-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d)|^(destructive|popover|input|ring|chart|sidebar)/.test(name)) continue;
+    const hex = colourToHex(m[2]);
+    if (hex) vars[name] = hex;
+    if (Object.keys(vars).length >= 30) break;
+  }
+  // Classes on the first few page elements often name the page colours (for example "bg-ivory text-navy").
+  const body = html.slice(Math.max(0, html.search(/<body\b/i)));
+  const pageClasses = [...body.matchAll(/<(?:body|div|main|header|nav)\b[^>]*\bclass=["']([^"']{1,160})["']/gi)].slice(0, 4).map((x) => x[1].trim()).join(" | ");
   const hexes = new Map<string, number>();
   for (const m of css.matchAll(/#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g)) {
     const h = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
@@ -192,7 +313,7 @@ export function styleSignals(html: string, css: string, base: URL) {
   }
   for (const m of html.matchAll(/<link[^>]+rel=["'](?:apple-touch-icon|icon|shortcut icon)["'][^>]*>/gi)) add(m[0].match(/href=["']([^"']+)["']/i)?.[1]);
   add(html.match(/<meta[^>]+property=["']og:image["'][^>]*>/i)?.[0].match(/content=["']([^"']+)["']/i)?.[1]);
-  return { themeColor, vars, topHex, googleFonts: [...fonts].slice(0, 6), usedFonts: [...used], logos: logos.slice(0, 5) };
+  return { themeColor, vars, pageClasses, topHex, googleFonts: [...fonts].slice(0, 6), usedFonts: [...used], logos: logos.slice(0, 5) };
 }
 
 const lum = (hex: string) => {
@@ -217,8 +338,10 @@ Return ONLY a JSON object:
 "timings":"the opening hours if the pages show them, else an empty string",
 "links":[{"term":"a word or short phrase a blog may use, such as a product or service name","path":"a path from the SITE LINKS list, copied exactly","label":"the page name"}],
 "theme":{"background":"#rrggbb page background, usually light","ink":"#rrggbb main text colour with good contrast on the background","muted":"#rrggbb softer text colour","accent":"#rrggbb the brand colour","line":"#rrggbb thin border colour","soft":"#rrggbb a slightly tinted panel colour","headingFont":"a font name from the style signals, or empty","bodyFont":"a font name from the style signals, or empty","logo":"one URL copied from LOGO CANDIDATES, or empty"},
+"layout":{"topStrip":"the words of a thin strip above the menu (timings, phone, button), copied from TOP STRIP, or empty","nav":"left or centre: where the logo sits","navTone":"page, dark or brand: the colour behind the menu","hero":"plain, banner (a tinted band behind the title) or picture-first","align":"centre or left: how the title is aligned","label":"the small word above the title, such as Journal or Blog, or empty","width":"narrow, medium or wide: the article column","caps":false,"numbers":false,"corners":"square, soft or round","progress":false,"related":false,"cta":{"title":"the call-to-action headline copied from the page, or empty","button":"its button words, copied from the CTA LINKS list, or empty"},"footer":"none, light or dark","byline":true},
+"formatNotes":"1 to 2 sentences: how these blogs open, whether headings are questions or statements, and how they end",
 "occasions":[{"name":"festival, season or awareness day that suits this business and its region","date":"the next date, yyyy-mm-dd","fit":"what to write about"}]}
-Give 5 to 8 topic types and 8 to 12 ideas spread over the types. Topic types must fit this business, not a generic one. Do not repeat a blog title they already have or a type they already use (same meaning counts). Use plain words. For the theme, use only colours and fonts that appear in the STYLE SIGNALS (you may convert HSL values to hex). Give 8 to 20 links, only for pages in the SITE LINKS list. Give 6 to 10 occasions with real upcoming dates; they will be checked by a person.`;
+Give 5 to 8 topic types and 8 to 12 ideas spread over the types. Topic types must fit this business, not a generic one. Do not repeat a blog title they already have or a type they already use (same meaning counts). Use plain words. For the theme, use only colours and fonts that appear in the STYLE SIGNALS (all colours are already given as #rrggbb; names such as navy, ivory, sage or mist tell you what the site uses them for, and the page wrapper classes show which colour is the page background and which is the text). Give 8 to 20 links, only for pages in the SITE LINKS list. Give 6 to 10 occasions with real upcoming dates; they will be checked by a person. For "layout" and "formatNotes", use only the BLOG PAGE OUTLINE and BLOG FORMAT; if they say (none), leave layout and formatNotes empty. Read the class names for clues (for example a tinted gradient on the first header means banner, a dark footer class means dark, uppercase classes mean caps, a fixed thin bar at the top means progress).`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -356,6 +479,13 @@ Suggest 6 NEW topic types for this business's blog. Each is 2 to 4 words and cov
     for (const html of [home.text, ...extra]) {
       for (const l of siteLinks(html, home.url)) if (!seenPath.has(l.path)) { seenPath.add(l.path); linkList.push(l); }
     }
+    // One real blog post (and up to two more) to learn how the website lays out and writes its blogs.
+    const samples: string[] = [];
+    for (const path of blogPostPaths(linkList, 3)) {
+      try { samples.push((await fetchText(new URL(path, home.url), "text/html,application/xhtml+xml")).text); } catch { /* skipped */ }
+    }
+    const stats = blogStats(samples);
+    const outline = samples.length ? layoutOutline(samples[0]) : null;
     const total = pages.reduce((n, p) => n + p.text.length, 0);
     if (total < 300) {
       return json({ error: "This website shows almost no text to a page reader (it may build its pages in the browser). Please type a few lines about the business instead.", pagesRead: pages.length }, 422);
@@ -376,11 +506,18 @@ ${titles || "(none)"}
 
 STYLE SIGNALS:
 theme-color: ${sig.themeColor || "(none)"}
-CSS variables: ${Object.entries(sig.vars).map(([k, v]) => `${k}=${v}`).join("; ") || "(none)"}
+Named colours (already #rrggbb): ${Object.entries(sig.vars).map(([k, v]) => `${k}=${v}`).join("; ") || "(none)"}\nClasses on the page wrapper and header: ${sig.pageClasses || "(none)"}
 Most used colours: ${sig.topHex.join(", ") || "(none)"}
 Google fonts: ${sig.googleFonts.join(", ") || "(none)"}
 Fonts used in CSS: ${sig.usedFonts.join(", ") || "(none)"}
 LOGO CANDIDATES: ${sig.logos.join(" , ") || "(none)"}
+
+BLOG PAGE OUTLINE (one real blog post, top to bottom):
+${outline ? `TOP STRIP: ${outline.topText || "(none)"}
+MENU: ${outline.menu.join(" | ") || "(none)"}
+CTA LINKS: ${outline.ctas.join(" | ") || "(none)"}
+${outline.lines.join("\n")}` : "(none)"}
+BLOG FORMAT (counted from ${samples.length} real blog posts): ${stats ? `about ${stats.words} words, ${stats.sections} sections, ${stats.faq} FAQ questions, ${stats.intro} intro paragraphs, tables ${stats.table ? "yes" : "no"}, lists ${stats.list ? "yes" : "no"}` : "(none)"}
 
 SITE LINKS (text | path):
 ${linkList.slice(0, 70).map((l) => `${l.text} | ${l.path}`).join("\n") || "(none found)"}
@@ -444,8 +581,45 @@ ${pages.map((p) => `--- ${p.url}\n${p.text}`).join("\n\n")}`;
         googleFonts: [font(t.headingFont), font(t.bodyFont)].filter((f) => f && sig.googleFonts.includes(f)).join(","),
       };
     }
+    // The layout: only fixed choices are accepted, and any words must come from the real page.
+    const pick = <T extends string>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(String(v ?? "").trim().toLowerCase() as T) ? (String(v).trim().toLowerCase() as T) : d);
+    const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
+    const seenText = (outline?.text ?? "").toLowerCase();
+    const grounded = (t: string) => {
+      const words = t.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+      return words.length > 0 && words.filter((w) => seenText.includes(w)).length / words.length >= 0.7;
+    };
+    let layout: Record<string, unknown> | null = null;
+    if (outline && p?.layout && typeof p.layout === "object") {
+      const l = p.layout;
+      const strip = str(l.topStrip, 100).replace(/<[^>]*>/g, "");
+      const label = str(l.label, 24).replace(/<[^>]*>/g, "");
+      const ctaTitle = str(l?.cta?.title, 80).replace(/<[^>]*>/g, "");
+      const ctaButton = str(l?.cta?.button, 40).replace(/<[^>]*>/g, "");
+      layout = {
+        topStrip: strip && grounded(strip) ? strip : "",
+        nav: pick(l.nav, ["left", "centre"] as const, "left"),
+        navTone: pick(l.navTone, ["page", "dark", "brand"] as const, "page"),
+        menu: outline.menu,
+        hero: pick(l.hero, ["plain", "banner", "picture-first"] as const, "plain"),
+        align: pick(l.align, ["centre", "left"] as const, "centre"),
+        label: label && grounded(label) ? label : "",
+        width: pick(l.width, ["narrow", "medium", "wide"] as const, "narrow"),
+        caps: bool(l.caps, false),
+        numbers: bool(l.numbers, false),
+        corners: pick(l.corners, ["square", "soft", "round"] as const, "soft"),
+        progress: bool(l.progress, false),
+        related: bool(l.related, false),
+        cta: ctaTitle && grounded(ctaTitle) ? { title: ctaTitle, button: ctaButton && outline.ctas.includes(ctaButton) ? ctaButton : "" } : null,
+        footer: pick(l.footer, ["none", "light", "dark"] as const, "light"),
+        byline: bool(l.byline, true),
+      };
+    }
+    const format = stats ? { ...stats, notes: str(p?.formatNotes, 300).replace(/<[^>]*>/g, "") } : null;
     return json({
       theme,
+      layout,
+      format,
       profile: {
         summary: str(p?.summary, 600), audience: str(p?.audience, 400), tone: str(p?.tone, 60),
         facts: str(p?.facts, 1200), address: str(p?.address, 200), timings: str(p?.timings, 120),

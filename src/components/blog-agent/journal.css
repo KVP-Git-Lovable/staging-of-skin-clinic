@@ -1,11 +1,13 @@
 /* Blog Agent preview: the journal layout. Colours and fonts come from the business profile (the style of its website).
    Everything is scoped under .ba-jr so it cannot affect any other screen. */
 
-.ba-jr{--j-bg:#ffffff;--j-ink:#1f2937;--j-mute:#6b7280;--j-accent:#475569;--j-line:#e5e7eb;--j-soft:#f3f4f6;--j-head:Georgia,serif;--j-body:Inter,"Segoe UI",system-ui,sans-serif;background:var(--j-bg);color:var(--j-ink);border-radius:10px;border:1px solid var(--j-line);overflow:hidden;font-family:var(--j-body);text-align:left}
+.ba-jr{--j-bg:#ffffff;--j-ink:#1f2937;--j-mute:#6b7280;--j-accent:#475569;--j-line:#e5e7eb;--j-soft:#f3f4f6;--j-head:Georgia,serif;--j-body:Inter,"Segoe UI",system-ui,sans-serif;--j-w:640px;--j-r:8px;--j-nav-bg:transparent;--j-nav-fg:inherit;--j-foot-bg:var(--j-soft);--j-foot-fg:var(--j-mute);background:var(--j-bg);color:var(--j-ink);border-radius:10px;border:1px solid var(--j-line);overflow:hidden;font-family:var(--j-body);text-align:left}
 .ba-jr.phone{max-width:340px;margin-inline:auto;border:6px solid #222;border-radius:26px}
 .ba-jr .nav{display:flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--j-line);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--j-mute)}
 .ba-jr .nav .brand{font-family:var(--j-head);font-size:22px;letter-spacing:.32em;color:var(--j-ink);margin-right:8px;font-weight:600}
-.ba-jr .nav .on{color:var(--j-ink);border-bottom:1px solid var(--j-ink)}
+.ba-jr .nav{background:var(--j-nav-bg);color:var(--j-nav-fg)}
+.ba-jr .nav .brand,.ba-jr .nav .on{color:inherit}
+.ba-jr .nav .on{border-bottom:1px solid currentColor}
 .ba-jr .hero0,.ba-jr .ar{padding:44px 24px 26px;text-align:center}
 .ba-jr .eb{font-size:10.5px;letter-spacing:.24em;text-transform:uppercase;color:var(--j-accent);font-weight:500;display:block}
 .ba-jr h1,.ba-jr h2{font-family:var(--j-head);font-weight:500;color:var(--j-ink);text-wrap:balance;margin:0}
@@ -54,3 +56,33 @@
 .ba-jr a.il:hover{color:var(--j-ink);border-color:var(--j-ink)}
 .ba-jr .note0{font-size:11.5px;color:var(--j-mute);padding:0 24px 14px;text-align:center}
 .ba-jr .im{position:relative}
+
+/* Layout choices read from the website */
+.ba-jr .strip{background:var(--j-ink);color:var(--j-bg);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;padding:9px 16px;text-align:center}
+.ba-jr .prog{height:3px;background:transparent}
+.ba-jr .prog i{display:block;height:100%;width:35%;background:var(--j-accent)}
+.ba-jr .nav.left{justify-content:flex-start}
+.ba-jr .nav.left .brand,.ba-jr .nav.left img{margin-right:auto}
+.ba-jr .jsec,.ba-jr .jfaq{max-width:var(--j-w)}
+.ba-jr .intro{max-width:calc(var(--j-w) - 40px)}
+.ba-jr .im.hero{max-width:calc(var(--j-w) + 120px);border-radius:var(--j-r)}
+.ba-jr .im.inline,.ba-jr .jtb,.ba-jr .band .im{border-radius:var(--j-r)}
+.ba-jr .im.first{margin:0 auto 6px;max-width:none;border-radius:0}
+.ba-jr[data-align="left"] .ar,.ba-jr[data-align="left"] .hero0{text-align:left}
+.ba-jr[data-align="left"] .hl{margin-left:0}
+.ba-jr[data-align="left"] .ar .ttl{padding-inline:max(24px,calc((100% - var(--j-w)) / 2 + 24px))}
+.ba-jr[data-align="left"] .ar{padding-inline:0}
+.ba-jr[data-align="left"] .intro{padding-inline:24px;max-width:var(--j-w);box-sizing:border-box}
+.ba-jr[data-hero="banner"] .ar .ttl{background:linear-gradient(135deg,var(--j-soft),var(--j-bg) 85%);margin:-44px 0 0;padding-block:44px 34px}
+.ba-jr:not([data-align="left"])[data-hero="banner"] .ar .ttl{margin-inline:-24px;padding-inline:24px}
+.ba-jr[data-hero="picture-first"] .ar{padding-top:0}
+.ba-jr[data-hero="picture-first"] .ar .ttl{padding-top:26px}
+.ba-jr.caps h1,.ba-jr.caps h2,.ba-jr.caps h3{text-transform:uppercase;letter-spacing:.04em}
+.ba-jr .rel{max-width:calc(var(--j-w) + 200px);margin:0 auto;padding:36px 24px 10px}
+.ba-jr .rel h2{font-size:28px}
+.ba-jr .relg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:18px}
+.ba-jr.phone .relg{grid-template-columns:1fr}
+.ba-jr .relg h3{font-family:var(--j-head);font-weight:500;font-size:18px;line-height:1.25;margin:10px 0 0;color:var(--j-ink)}
+.ba-jr .btn{display:inline-block;margin-top:18px;padding:10px 22px;background:var(--j-accent);color:#fff;font-size:11px;letter-spacing:.16em;text-transform:uppercase;border-radius:var(--j-r)}
+.ba-jr .band.foot{background:var(--j-foot-bg);color:var(--j-foot-fg);margin-top:30px}
+.ba-jr .band.foot .vis,.ba-jr .band.foot .vis b,.ba-jr .band.foot h2{color:inherit}
