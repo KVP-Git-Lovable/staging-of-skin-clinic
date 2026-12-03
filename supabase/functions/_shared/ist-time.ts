@@ -36,3 +36,15 @@ export function formatIstDate(iso: string | Date): string {
 export function formatIstTime(iso: string | Date): string {
   return new Date(iso).toLocaleTimeString("en-IN", { timeZone: IST, hour: "2-digit", minute: "2-digit", hour12: true }).toUpperCase();
 }
+
+/** "Thursday, 1 October 2026" in India time - the date as the confirmation template prints it. */
+export function formatIstLongDate(iso: string | Date): string {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: IST, weekday: "long", day: "numeric", month: "long", year: "numeric" }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("weekday")}, ${get("day")} ${get("month")} ${get("year")}`;
+}
+
+/** "2:00 PM" in India time - no leading zero, as the confirmation template prints it. */
+export function formatIstTimeShort(iso: string | Date): string {
+  return formatIstTime(iso).replace(/^0/, "");
+}

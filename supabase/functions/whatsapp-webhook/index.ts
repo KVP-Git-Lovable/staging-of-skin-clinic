@@ -6,7 +6,7 @@ import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../_shared/appointment-status.ts";
 import { checkSlot, formatMinutes, freeSlotMinutes, istParts, nextFreeMinutes, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
-import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
+import { formatIstDate, formatIstLongDate, formatIstTime, formatIstTimeShort, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
@@ -54,6 +54,51 @@ async function patientPrescriptionList(sb: any, patientId: string): Promise<{ id
 }
 
 type ToolContext = { phone: string; sendMedia: (url: string, caption: string) => Promise<string | null> };
+
+// ---------- Booking confirmation template ----------
+// Twilio quick-reply template "staging_skin_appointment_confirm_v2":
+//   Hello {{1}}, You have an appointment scheduled for {{2}}, at {{3}}. Kindly tap CONFIRM ...
+//   buttons: Confirm / I need to modify / I want to cancel (the taps are answered by detectButtonIntent).
+// Set the secret BOT_CONFIRM_TEMPLATE_SID to use another template (production has its own).
+const DEFAULT_CONFIRM_TEMPLATE_SID = "HX573389ff2eb6d900a0c6a0ea58c331ba";
+
+async function sendConfirmationTemplate(toPhone: string, firstName: string, start: Date): Promise<{ sid: string | null; text: string }> {
+  const accountSid = Deno.env.get("TWILIO_ACCOUNT_SID");
+  const authToken = Deno.env.get("TWILIO_AUTH_TOKEN");
+  const fromNumber = Deno.env.get("TWILIO_WHATSAPP_FROM");
+  const dateText = formatIstLongDate(start), timeText = formatIstTimeShort(start);
+  const text = `Hello ${firstName}, You have an appointment scheduled for ${dateText}, at ${timeText}. Kindly tap CONFIRM to confirm your appointment.`;
+  if (!accountSid || !authToken || !fromNumber) return { sid: null, text };
+  const params = new URLSearchParams({
+    To: toPhone.startsWith("whatsapp:") ? toPhone : `whatsapp:${toPhone}`,
+    From: fromNumber.startsWith("whatsapp:") ? fromNumber : `whatsapp:${fromNumber}`,
+    ContentSid: Deno.env.get("BOT_CONFIRM_TEMPLATE_SID") || DEFAULT_CONFIRM_TEMPLATE_SID,
+    ContentVariables: JSON.stringify({ "1": firstName, "2": dateText, "3": timeText }),
+  });
+  try {
+    const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: params.toString(),
+    });
+    const result = await resp.json();
+    if (!resp.ok) { console.error("[whatsapp-webhook] confirmation template failed:", result); return { sid: null, text }; }
+    return { sid: result.sid || null, text };
+  } catch (e) {
+    console.error("[whatsapp-webhook] confirmation template error:", e);
+    return { sid: null, text };
+  }
+}
+
+/** Sends the template and keeps a copy in the chat history. Returns true if Twilio accepted it. */
+async function sendAndLogConfirmation(sb: any, ctx: ToolContext, patientId: string, patientName: string, start: Date): Promise<boolean> {
+  if (!ctx.phone) return false;
+  const first = (patientName || "").trim().split(/\s+/)[0] || "there";
+  const { sid, text } = await sendConfirmationTemplate(ctx.phone, first, start);
+  if (!sid) return false;
+  await sb.from("whatsapp_conversations").insert({ patient_id: patientId, phone: ctx.phone, direction: "outbound", role: "assistant", content: text, message_sid: sid });
+  return true;
+}
 
 // ---------- Booking rules helpers ----------
 /** Shown as "Source: WhatsApp Bot" on the appointment in the app. */
@@ -140,7 +185,8 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const endDate = new Date(startDate.getTime() + SLOT_MINUTES * 60000);
       const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, reason_for_consultation: (concern || "").trim() || null, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: BOT_BOOKED_STATUS, source: BOT_SOURCE }).select("id, start_time").single();
       if (error) return JSON.stringify({ success: false, error: error.message });
-      return JSON.stringify({ success: true, appointment: { id: appt.id, doctor: r.name, date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time), concern: (concern || "").trim() || null } });
+      const confirmationSent = await sendAndLogConfirmation(sb, ctx, patientId, patientName, startDate);
+      return JSON.stringify({ success: true, confirmation_message_sent: confirmationSent, appointment: { id: appt.id, doctor: r.name, date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time), concern: (concern || "").trim() || null } });
     }
     case "list_patient_appointments": {
       const { data } = await sb.from("appointments").select("id, service, start_time, status, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).gte("start_time", new Date().toISOString()).neq("status", "Cancelled").order("start_time", { ascending: true }).limit(10);
@@ -206,7 +252,8 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const newEnd = new Date(newStart.getTime() + SLOT_MINUTES * 60000);
       const { error } = await sb.from("appointments").update({ start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: BOT_BOOKED_STATUS }).eq("id", appointment_id);
       if (error) return JSON.stringify({ success: false, error: error.message });
-      return JSON.stringify({ success: true, new_date: formatIstDate(newStart), new_time: formatIstTime(newStart) });
+      const confirmationSent = await sendAndLogConfirmation(sb, ctx, patientId, patientName, newStart);
+      return JSON.stringify({ success: true, confirmation_message_sent: confirmationSent, new_date: formatIstDate(newStart), new_time: formatIstTime(newStart) });
     }
     case "list_shop_products": {
       const { category } = args;
@@ -617,7 +664,7 @@ BOOKING AN APPOINTMENT
 - Before booking, if you do not know the main concern, ask for it: "What is the main concern you would like to see the doctor about?" (for example Acne, Hair fall, Pigmentation, Skin allergy / rash, or their own words; they may skip it). Pass what they say as concern. Do not diagnose.
 - Then confirm in one short message: doctor, day, time and concern, and ask "Shall I book it?". Only after a yes, call book_appointment. If it says the time is no longer available, apologise and offer the next times it returns.
 - Do not mention how long the appointment is.
-- After booking say it is reserved and the clinic team will call to confirm. Never say it is confirmed.
+- After a booking or a change, the patient is sent the clinic's confirmation message with Confirm / I need to modify / I want to cancel buttons (the tool result says confirmation_message_sent). If it is true, do NOT repeat the date and time: reply with ONE short line, for example "Your appointment is reserved. I have sent the details above; please tap Confirm there." If it is false, give the details yourself and say the clinic team will call to confirm. Never say it is confirmed.
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
 - Reschedule / cancel / book: if they have exactly one upcoming appointment, assume they mean that one (state which one you mean). If several, list them and ask which.

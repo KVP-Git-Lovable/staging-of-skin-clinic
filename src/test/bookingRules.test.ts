@@ -94,3 +94,23 @@ describe("the bot uses the booking rules", () => {
     expect(src).toContain("next_free_times_with_this_doctor");
   });
 });
+
+describe("the booking confirmation template", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("uses the clinic's quick-reply template with name, date and time", () => {
+    expect(src).toContain('"HX573389ff2eb6d900a0c6a0ea58c331ba"');
+    expect(src).toContain('ContentVariables: JSON.stringify({ "1": firstName, "2": dateText, "3": timeText })');
+  });
+  it("is sent after a booking and after a reschedule", () => {
+    const body = (name: string) => { const i = src.indexOf(`case "${name}": {`); return src.slice(i, src.indexOf("\n    }\n", i)); };
+    expect(body("book_appointment")).toContain("sendAndLogConfirmation(");
+    expect(body("reschedule_appointment")).toContain("sendAndLogConfirmation(");
+  });
+  it("prints the date and time the way the template sample does", async () => {
+    const { formatIstLongDate, formatIstTimeShort } = await import("../../supabase/functions/_shared/ist-time");
+    const d = new Date("2026-12-04T15:00:00+05:30");
+    expect(formatIstLongDate(d)).toBe("Friday, 4 December 2026");
+    expect(formatIstTimeShort(d)).toBe("3:00 PM");
+    expect(formatIstTimeShort(new Date("2026-12-04T10:15:00+05:30"))).toBe("10:15 AM");
+  });
+});
