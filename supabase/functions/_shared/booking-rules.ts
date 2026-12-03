@@ -24,6 +24,20 @@ const HOURS_BY_NAME: Array<[RegExp, DoctorHours]> = [
   [/ashwini/i, { from: 11 * 60, to: 19 * 60 + 30 }],
 ];
 
+/** The three doctors patients can book, and the names the bot shows. */
+const BOOKING_DOCTORS: Array<[RegExp, string]> = [
+  [/vindya/i, "Dr. Vindya Pai"],
+  [/punya/i, "Dr. Punya"],
+  [/ashwini/i, "Dr. Ashwini"],
+];
+
+/** The name to show for a staff member, or null if they are not one of the three booking doctors. */
+export function bookingDoctorName(firstName: string | null | undefined, lastName?: string | null): string | null {
+  const full = `${firstName || ""} ${lastName || ""}`;
+  for (const [re, shown] of BOOKING_DOCTORS) if (re.test(full)) return shown;
+  return null;
+}
+
 export function doctorHours(name: string | null | undefined): DoctorHours {
   const n = name || "";
   for (const [re, h] of HOURS_BY_NAME) if (re.test(n)) return h;

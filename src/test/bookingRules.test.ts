@@ -114,3 +114,21 @@ describe("the booking confirmation template", () => {
     expect(formatIstTimeShort(new Date("2026-12-04T10:15:00+05:30"))).toBe("10:15 AM");
   });
 });
+
+describe("the three booking doctors", () => {
+  it("shows Dr. Vindya Pai, Dr. Punya and Dr. Ashwini, and nobody else", async () => {
+    const { bookingDoctorName } = await import("../../supabase/functions/_shared/booking-rules");
+    expect(bookingDoctorName("Vindya", "Pai")).toBe("Dr. Vindya Pai");
+    expect(bookingDoctorName("Punya", "Suvarna")).toBe("Dr. Punya");
+    expect(bookingDoctorName("Ashwini", "(test)")).toBe("Dr. Ashwini");
+    expect(bookingDoctorName("Devona", "Sequeira")).toBeNull();
+    expect(bookingDoctorName("Chandrakumar", "Shetty")).toBeNull();
+  });
+  it("the bot lists only those doctors, never offers 'any doctor', and asks in bold", () => {
+    const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+    expect(src).toContain("bookingDoctorName(d.first_name, d.last_name)");
+    expect(src).toContain('NEVER offer an "any doctor" option');
+    expect(src).toContain("WhatsApp bold is one asterisk");
+    expect(src).toContain("Which *day* would you like?");
+  });
+});

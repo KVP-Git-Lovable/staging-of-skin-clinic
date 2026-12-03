@@ -5,7 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../_shared/appointment-status.ts";
-import { checkSlot, formatMinutes, freeSlotMinutes, istParts, nextFreeMinutes, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
+import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, nextFreeMinutes, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { formatIstDate, formatIstLongDate, formatIstTime, formatIstTimeShort, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
@@ -103,7 +103,7 @@ async function sendAndLogConfirmation(sb: any, ctx: ToolContext, patientId: stri
 // ---------- Booking rules helpers ----------
 /** Shown as "Source: WhatsApp Bot" on the appointment in the app. */
 const BOT_SOURCE = "WhatsApp Bot";
-const doctorLabel = (d: any) => `Dr. ${d.first_name} ${d.last_name}`.replace(/^Dr\. Dr\. /, "Dr. ");
+const doctorLabel = (d: any) => bookingDoctorName(d.first_name, d.last_name) || `Dr. ${d.first_name} ${d.last_name}`;
 
 async function busyFor(sb: any, doctorId: string, ymd: string, excludeId?: string): Promise<Busy[]> {
   const day = istDayBounds(ymd);
@@ -115,7 +115,7 @@ async function busyFor(sb: any, doctorId: string, ymd: string, excludeId?: strin
 
 async function bookableDoctors(sb: any) {
   const { data } = await sb.from("staff").select("id, first_name, last_name, role").eq("is_active", true).neq("role", "Admin").order("first_name");
-  return data || [];
+  return (data || []).filter((d: any) => bookingDoctorName(d.first_name, d.last_name));
 }
 
 /** Next free times for a doctor on a day, or null if the doctor does not exist. */
@@ -130,8 +130,8 @@ async function slotsFor(sb: any, doctorId: string, ymd: string, excludeId?: stri
 async function executeTool(sb: any, toolName: string, args: any, patientId: string, patientName: string, ctx: ToolContext) {
   switch (toolName) {
     case "list_doctors": {
-      const { data } = await sb.from("staff").select("id, first_name, last_name, role, specialization").eq("is_active", true).neq("role", "Admin").order("first_name");
-      return JSON.stringify({ doctors: (data || []).map((d: any) => ({ id: d.id, name: `${d.first_name} ${d.last_name}`, specialization: d.specialization || d.role })) });
+      const doctors = await bookableDoctors(sb);
+      return JSON.stringify({ doctors: doctors.map((d: any) => ({ id: d.id, name: doctorLabel(d) })) });
     }
     case "find_free_slots": {
       const { doctor_id, date, part_of_day } = args;
@@ -657,13 +657,14 @@ You can help patients:
 
 BOOKING AN APPOINTMENT
 - From the patient's message, pick out the day, the time, the doctor and the main concern. Ask ONLY for what is missing, one short question at a time. Work out dates from today's date (for example "4th Dec", "tomorrow", "Monday") and send them to the tools as YYYY-MM-DD and HH:MM (24 hour). "afternoon 3" or a bare "3" means 3 PM; "morning 10" means 10 AM.
-- Call list_doctors to get doctor ids. Say doctor names with "Dr." only for doctors; never invent a doctor.
+- Call list_doctors to get doctor ids. The clinic has exactly these doctors: Dr. Vindya Pai, Dr. Punya and Dr. Ashwini. Use the names list_doctors returns, never invent a doctor, and NEVER offer an "any doctor" option.
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
-- If the message is unclear (for example only "tomorrow afternoon", or only a day): ask which doctor they would like (list the doctors and "any doctor"). Then call find_free_slots and show that doctor's free times (at most 6). Do not guess times; offer only times a tool returned.
+- If the message is unclear (for example only "tomorrow afternoon", or only a day): ask which doctor they would like and name the three doctors. Then call find_free_slots and show that doctor's free times (at most 6). Do not guess times; offer only times a tool returned.
 - If the exact time is not available (already booked, the doctor is off, in the past, outside 10:00 AM to 7:15 PM, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." and offer the 2 next free times from next_free_times_with_this_doctor. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
 - Before booking, if you do not know the main concern, ask for it: "What is the main concern you would like to see the doctor about?" (for example Acne, Hair fall, Pigmentation, Skin allergy / rash, or their own words; they may skip it). Pass what they say as concern. Do not diagnose.
 - Then confirm in one short message: doctor, day, time and concern, and ask "Shall I book it?". Only after a yes, call book_appointment. If it says the time is no longer available, apologise and offer the next times it returns.
 - Do not mention how long the appointment is.
+- Make the key details bold so they are easy to see. WhatsApp bold is one asterisk on each side, like *Friday, 4 December*. Bold the doctor, the date, the time and the concern when you confirm or show them, and bold the word *day* (or *time*, or *doctor*) in the question you are asking, for example "Which *day* would you like?" or "Which *doctor* would you like to see?". Use bold only for these, nowhere else.
 - After a booking or a change, the patient is sent the clinic's confirmation message with Confirm / I need to modify / I want to cancel buttons (the tool result says confirmation_message_sent). If it is true, do NOT repeat the date and time: reply with ONE short line, for example "Your appointment is reserved. I have sent the details above; please tap Confirm there." If it is false, give the details yourself and say the clinic team will call to confirm. Never say it is confirmed.
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
@@ -684,7 +685,7 @@ ${internalRules(CLINIC_PHONES_TEXT)}
 
 GUIDELINES:
 1. Be warm and concise — this is WhatsApp, keep replies short (under 800 chars when possible).
-2. Use the patient's first name. Use plain text (no markdown — WhatsApp doesn't render it well; you may use *bold* sparingly).
+2. Use the patient's first name. Use plain text (no markdown headings, bullets or links syntax). The only formatting allowed is WhatsApp bold with single asterisks, as described under BOOKING AN APPOINTMENT.
 3. Health questions: follow the MEDICAL QUESTIONS rules above exactly — general information only, never a diagnosis or a medicine, and offer a consultation.
 4. Always confirm before calling book_appointment, cancel_appointment, reschedule_appointment.
 5. Use numbered lists when showing options. Don't show raw UUIDs to the patient.
