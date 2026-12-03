@@ -104,8 +104,6 @@ export interface BlogTheme {
   logo?: string;
   /** Font names (comma separated) to load from Google Fonts. */
   googleFonts?: string;
-  /** True once a person changed it, so a refresh does not overwrite it. */
-  edited?: boolean;
 }
 
 export interface BusinessProfile {
