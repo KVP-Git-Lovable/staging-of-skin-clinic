@@ -106,6 +106,39 @@ export interface BlogTheme {
   googleFonts?: string;
 }
 
+/** How the website lays out a blog page. Read from the website; every choice is one of a fixed set. */
+export interface BlogLayout {
+  /** Words of the thin strip above the menu (timings, phone), or empty for none. */
+  topStrip: string;
+  nav: "left" | "centre";
+  navTone: "page" | "dark" | "brand";
+  menu: string[];
+  hero: "plain" | "banner" | "picture-first";
+  align: "centre" | "left";
+  /** The small word above the title, for example "Journal". */
+  label: string;
+  width: "narrow" | "medium" | "wide";
+  caps: boolean;
+  numbers: boolean;
+  corners: "square" | "soft" | "round";
+  progress: boolean;
+  related: boolean;
+  cta: { title: string; button: string } | null;
+  footer: "none" | "light" | "dark";
+  byline: boolean;
+}
+
+/** How the website's own blogs are written, counted from real blogs. */
+export interface BlogFormat {
+  words: number;
+  sections: number;
+  faq: number;
+  intro: number;
+  table: boolean;
+  list: boolean;
+  notes: string;
+}
+
 export interface BusinessProfile {
   url: string;
   name: string;
@@ -126,6 +159,10 @@ export interface BusinessProfile {
   brandWord?: string;
   /** The look of the website, used by the preview. Read from the website, editable. */
   theme?: BlogTheme;
+  /** How the website lays out a blog page, used by the preview. */
+  layout?: BlogLayout;
+  /** How the website's blogs are written, followed by the AI writer. */
+  format?: BlogFormat;
   /** Words in capital letters that are fine (such as HUID or IGI). */
   allowedCaps?: string[];
   /** Wrong ways of writing it that the checks should fix. */

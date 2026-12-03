@@ -15,7 +15,7 @@ export interface AiDraft {
 /** The business details the AI may use, from the business profile in Settings. */
 export const businessOf = (s: AgentSettings) => {
   const p = s.profile;
-  return p ? { name: p.name, summary: p.summary, audience: p.audience, tone: p.tone, facts: p.facts, address: p.address, timings: p.timings } : undefined;
+  return p ? { name: p.name, summary: p.summary, audience: p.audience, tone: p.tone, facts: p.facts, address: p.address, timings: p.timings, format: p.format } : undefined;
 };
 
 /** Asks the new blog-agent-write function for a draft. It saves nothing by itself. */

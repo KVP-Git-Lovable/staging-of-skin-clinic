@@ -82,6 +82,8 @@ export default function BusinessProfileCard({ api }: { api: BlogAgentApi }) {
           knownBlogs,
           // The look of the website is picked up by the AI every time, with nothing to set by hand.
           theme: r.theme ?? p.theme,
+          layout: r.layout ?? p.layout,
+          format: r.format ?? p.format,
         },
       });
       setLinksText(linksToText(links));

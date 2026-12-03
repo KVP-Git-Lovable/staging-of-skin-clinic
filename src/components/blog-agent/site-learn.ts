@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { functionErrorMessage } from "./fn-error";
-import type { BlogTheme } from "./types";
+import type { BlogFormat, BlogLayout, BlogTheme } from "./types";
 
 export interface SiteTypeIdea {
   name: string;
@@ -18,6 +18,8 @@ export interface SiteResult {
   occasions: Array<{ name: string; date: string; fit: string }>;
   knownBlogs: Array<{ title: string; excerpt: string }>;
   theme?: BlogTheme | null;
+  layout?: BlogLayout | null;
+  format?: BlogFormat | null;
   pages: string[];
 }
 

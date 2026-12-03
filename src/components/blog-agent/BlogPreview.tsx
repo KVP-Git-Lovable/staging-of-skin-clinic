@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import "./journal.css";
 import { makeLinker, type LinkSegment } from "./links";
 import { wordCount } from "./seo";
-import type { AgentSettings, Blog, BlogPicture, BlogTheme } from "./types";
+import type { AgentSettings, Blog, BlogLayout, BlogPicture, BlogTheme } from "./types";
 
 type Linker = (text: string) => LinkSegment[];
 type Mode = "list" | "art";
@@ -153,12 +153,49 @@ function useThemeFonts(t?: BlogTheme) {
   }, [t?.googleFonts]);
 }
 
-const Nav = ({ name, logo }: { name: string; logo?: string }) => (
-  <div className="nav">
-    {logo ? <img src={logo} alt={name} style={{ height: 28, maxWidth: 140, objectFit: "contain" }} /> : <b className="brand">{name.toUpperCase()}</b>}
-    <span className="on">Blogs</span>
-  </div>
-);
+/** Today's neutral look, used when the website's layout has not been read. */
+const PLAIN_LAYOUT: BlogLayout = {
+  topStrip: "", nav: "centre", navTone: "page", menu: [], hero: "plain", align: "centre", label: "Blog", width: "narrow",
+  caps: false, numbers: false, corners: "soft", progress: false, related: false, cta: null, footer: "light", byline: true,
+};
+
+const lightness = (hex?: string) => {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex ?? "");
+  if (!m) return 1;
+  const c = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+};
+
+/** Layout choices as CSS variables (colours behind the menu and footer, column width, corner shape). */
+function layoutVars(l: BlogLayout, t?: BlogTheme): CSSProperties {
+  const ink = t?.ink ?? "#1f2937", bg = t?.background ?? "#ffffff", accent = t?.accent ?? "#475569";
+  const brandFg = lightness(accent) > 0.45 ? "#111111" : "#ffffff";
+  const v: Record<string, string> = {
+    "--j-w": l.width === "wide" ? "920px" : l.width === "medium" ? "760px" : "640px",
+    "--j-r": l.corners === "square" ? "0px" : l.corners === "round" ? "18px" : "8px",
+    "--j-nav-bg": l.navTone === "dark" ? ink : l.navTone === "brand" ? accent : "transparent",
+    "--j-nav-fg": l.navTone === "dark" ? bg : l.navTone === "brand" ? brandFg : "inherit",
+    "--j-foot-bg": l.footer === "dark" ? ink : "var(--j-soft)",
+    "--j-foot-fg": l.footer === "dark" ? bg : "var(--j-mute)",
+  };
+  return v as CSSProperties;
+}
+
+const Nav = ({ name, logo, layout }: { name: string; logo?: string; layout: BlogLayout }) => {
+  const menu = layout.menu.length ? layout.menu : ["Blogs"];
+  const on = menu.findIndex((m) => /blog|journal|article|stor|news|insight/i.test(m));
+  return (
+    <>
+      {layout.topStrip && <div className="strip">{layout.topStrip}</div>}
+      <div className={`nav${layout.nav === "left" ? " left" : ""}`}>
+        {logo ? <img src={logo} alt={name} style={{ height: 28, maxWidth: 140, objectFit: "contain" }} /> : <b className="brand">{name.toUpperCase()}</b>}
+        {menu.map((m, i) => (
+          <span key={i} className={i === on || (on < 0 && menu.length === 1) ? "on" : ""}>{m}</span>
+        ))}
+      </div>
+    </>
+  );
+};
 
 export default function BlogPreview({
   blog,
@@ -183,6 +220,10 @@ export default function BlogPreview({
   const pics = blog.pictures;
   const excerpt = (introParas[0] ?? "").slice(0, 170);
   const others = allBlogs.filter((b) => b.existing && b.id !== blog.id);
+  const layout: BlogLayout = { ...PLAIN_LAYOUT, ...(settings.profile?.layout ?? {}) };
+  const theme = settings.profile?.theme;
+  const bizName = settings.profile?.name || "your business";
+  const label = layout.label;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -203,13 +244,19 @@ export default function BlogPreview({
           </Button>
         </div>
 
-        <div className={`ba-jr${phone ? " phone" : ""}`} data-testid="blog-preview" style={themeVars(settings.profile?.theme)}>
-          <Nav name={settings.profile?.brandWord || settings.profile?.name || "Your business"} logo={/^https:\/\//.test(settings.profile?.theme?.logo ?? "") ? settings.profile?.theme?.logo : undefined} />
+        <div
+          className={`ba-jr${phone ? " phone" : ""}${layout.caps ? " caps" : ""}`}
+          data-testid="blog-preview"
+          data-hero={layout.hero}
+          data-align={layout.align}
+          style={{ ...themeVars(theme), ...layoutVars(layout, theme) }}
+        >
+          {layout.progress && <div className="prog"><i /></div>}
+          <Nav name={settings.profile?.brandWord || settings.profile?.name || "Your business"} logo={/^https:\/\//.test(theme?.logo ?? "") ? theme?.logo : undefined} layout={layout} />
           {mode === "list" ? (
             <>
               <section className="hero0">
-                <span className="eb">The Journal</span>
-                <h1>{settings.profile?.name ? `${settings.profile.name}: the journal` : "The journal"}</h1>
+                <h1>{label || "Blog"}</h1>
                 <div className="hl" />
                 {settings.profile?.summary && <p className="lede">{settings.profile.summary}</p>}
               </section>
@@ -237,12 +284,15 @@ export default function BlogPreview({
           ) : (
             <>
               <section className="ar">
-                <span className="eb">The Journal</span>
-                <h1>{blog.title || "Untitled blog"}</h1>
-                <p className="stl">A guide from {settings.profile?.name || "your business"}</p>
-                <p className="by">By {settings.profile?.name || "your business"} &middot; {mins} min read</p>
-                <div className="hl" />
-                {pics[0] && <Pic p={pics[0]} n={1} className="hero" />}
+                {layout.hero === "picture-first" && pics[0] && <Pic p={pics[0]} n={1} className="hero first" />}
+                <div className="ttl">
+                  {label && <span className="eb">{label}</span>}
+                  <h1>{blog.title || "Untitled blog"}</h1>
+                  {layout.hero === "plain" && <p className="stl">A guide from {bizName}</p>}
+                  {layout.byline && <p className="by">By {bizName} &middot; {mins} min read</p>}
+                  {layout.hero === "plain" && <div className="hl" />}
+                </div>
+                {layout.hero !== "picture-first" && pics[0] && <Pic p={pics[0]} n={1} className="hero" />}
                 {introParas.length === 0 ? (
                   <p className="intro">The introduction is empty. Write it in the Write step.</p>
                 ) : (
@@ -255,7 +305,7 @@ export default function BlogPreview({
               </section>
               {blog.sections.map((s, i) => (
                 <section className="jsec" key={i}>
-                  <span className="eb">{String(i + 1).padStart(2, "0")}</span>
+                  {layout.numbers && <span className="eb">{String(i + 1).padStart(2, "0")}</span>}
                   <h2>{s.h || "Untitled section"}</h2>
                   {s.t.trim() ? <Rich text={s.t} link={link} /> : <p>This section is empty.</p>}
                   {pics[i + 1] && <Pic p={pics[i + 1]} n={i + 2} className="inline" />}
@@ -277,9 +327,28 @@ export default function BlogPreview({
                   </dl>
                 </section>
               )}
-              {(settings.profile?.address || settings.profile?.timings) && (
-                <section className="band">
-                  <h2>Come and visit us</h2>
+              {layout.related && others.length > 0 && (
+                <section className="rel">
+                  <h2>Keep reading</h2>
+                  <div className="relg">
+                    {others.slice(0, 3).map((b) => (
+                      <div className="pc" key={b.id}>
+                        <div className="im empty">On your website today</div>
+                        <h3>{b.title}</h3>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+              {layout.cta && (
+                <section className="band cta">
+                  <h2>{layout.cta.title}</h2>
+                  <span className="btn">{layout.cta.button || "Contact us"}</span>
+                </section>
+              )}
+              {(settings.profile?.address || settings.profile?.timings) && layout.footer !== "none" && (
+                <section className={`band foot${layout.footer === "dark" ? " dark" : ""}`}>
+                  <h2>{layout.cta || layout.footer === "dark" ? bizName : "Come and visit us"}</h2>
                   <div className="vis">
                     {settings.profile?.address && (
                       <>

@@ -29,6 +29,16 @@ function business(body: any) {
   return { name: name || "the business", facts: lines.length ? lines.join("\n") : "No business details were given. Keep to general advice and do not make claims about the business." };
 }
 
+/** How the website's own blogs are built, counted by the website reader. Empty when it was never read. */
+function houseFormat(body: any) {
+  const f = body?.business?.format;
+  if (!f || typeof f !== "object") return null;
+  const n = (v: unknown, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+  const words = n(f.words, 80, 2500);
+  if (!words) return null;
+  return { words, sections: n(f.sections, 1, 12) || 4, faq: n(f.faq, 0, 10), table: f.table === true, list: f.list === true, notes: str(f.notes, 300) };
+}
+
 const RULES = `Rules you must follow:
 - Write in British English, in plain, warm words a first-time buyer understands.
 - Never quote a price, discount, percentage or offer.
@@ -62,6 +72,7 @@ Deno.serve(async (req) => {
     const headings: string[] = Array.isArray(body.headings) ? body.headings.map((h: unknown) => String(h).slice(0, 120)).slice(0, 14) : [];
 
     const biz = business(body);
+    const fmt = houseFormat(body);
     const key = Deno.env.get("LOVABLE_API_KEY");
     if (!key) return json({ error: "LOVABLE_API_KEY is not configured" }, 500);
 
@@ -81,8 +92,12 @@ Return ONLY a JSON object with this exact shape, no other text:
 
     const user = `Write a blog titled "${title}". Topic type: ${type}.
 Main search phrase: ${keyword || "choose one that fits the title"}. Use it naturally in the first paragraph and in one heading.
-${headings.length ? `Use these section headings, in this order: ${headings.join(" | ")}.` : "Use 5 to 7 clear section headings."}
-Aim for about 900 to 1,200 words in total. Use a mix of formats like a good magazine article: at least one comparison table, at least one bullet list, and short paragraphs elsewhere. Do not make every section the same shape. Give 4 to 6 FAQ questions. Give exactly one picture idea for each section (at most 5): idea 1 is the main picture at the top of the blog, idea 2 sits above section 2, idea 3 above section 3, and so on. Each idea describes a calm, realistic scene that fits that part of the blog.`;
+${fmt
+  ? `${headings.length ? `These are starting headings, you may rename, merge or drop them so the blog has about ${fmt.sections} sections: ${headings.join(" | ")}.` : `Use about ${fmt.sections} clear section headings.`}
+Match the format of this website's own blogs: about ${fmt.words} words in total (do not write much more), about ${fmt.sections} sections, ${fmt.faq ? `${fmt.faq} FAQ questions` : "no FAQ (return an empty faq list)"}, ${fmt.table ? "a comparison table where it helps" : "no tables"}, ${fmt.list ? "bullet lists where they help" : "no bullet lists"}. ${fmt.notes ? `How they read: ${fmt.notes}` : ""}`
+  : `${headings.length ? `Use these section headings, in this order: ${headings.join(" | ")}.` : "Use 5 to 7 clear section headings."}
+Aim for about 900 to 1,200 words in total. Use a mix of formats like a good magazine article: at least one comparison table, at least one bullet list, and short paragraphs elsewhere. Do not make every section the same shape. Give 4 to 6 FAQ questions.`}
+Give exactly one picture idea for each section (at most 5): idea 1 is the main picture at the top of the blog, idea 2 sits above section 2, idea 3 above section 3, and so on. Each idea describes a calm, realistic scene that fits that part of the blog.`;
 
     const sectionSystem = `You write one section of a blog post for the website blog of ${biz.name}.
 ${biz.facts}
@@ -91,7 +106,7 @@ Style: ${style}. Language: ${language}.
 Words to use where natural: ${useWords || "none"}.
 Words to avoid completely: ${avoidWords || "none"}.
 Choose the format that suits this section best: a table for comparisons, a list for steps or checklists, paragraphs for explanations.
-Return ONLY a JSON object, no other text: {"h":"heading","t":"about 120 to 200 words, in one of the formats above","picture":{"brief":"what a picture above this section shows, a calm realistic scene, no brand logos or text","alt":"a clear description for screen readers"}}`;
+Return ONLY a JSON object, no other text: {"h":"heading","t":"${fmt ? `about ${Math.max(40, Math.min(300, Math.round(fmt.words / fmt.sections)))} words` : "about 120 to 200 words"}, in one of the formats above","picture":{"brief":"what a picture above this section shows, a calm realistic scene, no brand logos or text","alt":"a clear description for screen readers"}}`;
     const sectionUser = `Blog title: "${title}". Topic type: ${type}. Main search phrase: ${keyword || "none"}.
 Introduction so far: ${intro || "(none yet)"}
 Sections already in the blog: ${headings.length ? headings.join(" | ") : "none"}.
