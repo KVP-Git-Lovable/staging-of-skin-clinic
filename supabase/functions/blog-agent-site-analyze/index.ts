@@ -158,11 +158,63 @@ export function blogTitles(links: SiteLink[]): string[] {
   return out.slice(0, 40);
 }
 
+/** Turns a CSS colour (hex, rgb, hsl, oklch, or shadcn-style "220 14% 96%") into #rrggbb. Anything else gives null. */
+export function colourToHex(raw: string): string | null {
+  const v = raw.trim().toLowerCase().replace(/!important/, "").trim();
+  const to = (r: number, g: number, b: number, a = 1) => {
+    const ch = (x: number) => Math.max(0, Math.min(255, Math.round((x * a + 1 * (1 - a)) * 255)));
+    return `#${[r, g, b].map((x) => ch(x).toString(16).padStart(2, "0")).join("")}`;
+  };
+  const num = (x: string, scale = 1) => (x.endsWith("%") ? parseFloat(x) / 100 : parseFloat(x) / scale);
+  const alphaOf = (x?: string) => (x === undefined ? 1 : Math.max(0, Math.min(1, x.endsWith("%") ? parseFloat(x) / 100 : parseFloat(x))));
+  const hex = v.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split("").map((c) => c + c).join("") : hex[1];
+    return `#${h.slice(0, 6)}`;
+  }
+  const hsl = (h: number, sat: number, l: number, a: number) => {
+    const k = (n: number) => (n + h / 30) % 12;
+    const f = (n: number) => l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return to(f(0), f(8), f(4), a);
+  };
+  let m = v.match(/^rgba?\(\s*([\d.]+%?)[\s,]+([\d.]+%?)[\s,]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (m) return to(num(m[1], 255), num(m[2], 255), num(m[3], 255), alphaOf(m[4]));
+  m = v.match(/^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (m) return hsl(parseFloat(m[1]), parseFloat(m[2]) / 100, parseFloat(m[3]) / 100, alphaOf(m[4]));
+  m = v.match(/^([\d.]+)(?:deg)?\s+([\d.]+)%\s+([\d.]+)%$/);
+  if (m) return hsl(parseFloat(m[1]), parseFloat(m[2]) / 100, parseFloat(m[3]) / 100, 1);
+  m = v.match(/^oklch\(\s*([\d.]+%?)\s+([\d.]+%?)\s+([\d.]+|none)(?:deg)?(?:\s*\/\s*([\d.]+%?))?\s*\)$/);
+  if (m) {
+    const L = num(m[1]);
+    const C = m[2].endsWith("%") ? (parseFloat(m[2]) / 100) * 0.4 : parseFloat(m[2]);
+    const hr = ((m[3] === "none" ? 0 : parseFloat(m[3])) * Math.PI) / 180;
+    const a = C * Math.cos(hr), b = C * Math.sin(hr);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const ss = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    const lin = [4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * ss, -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * ss, -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * ss];
+    const g = lin.map((x) => { const c = Math.max(0, Math.min(1, x)); return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055; });
+    return to(g[0], g[1], g[2], alphaOf(m[4]));
+  }
+  return null;
+}
+
 /** Style clues from a page and its stylesheets: colours, fonts and logo candidates. */
 export function styleSignals(html: string, css: string, base: URL) {
   const themeColor = html.match(/<meta[^>]+name=["']theme-color["'][^>]*>/i)?.[0].match(/content=["']([^"']+)["']/i)?.[1] ?? "";
+  // Every colour the site names (--navy, --background, --primary ...), turned into #rrggbb whatever
+  // format the site wrote it in. Tailwind's built-in colour scales are skipped: they are not the brand.
   const vars: Record<string, string> = {};
-  for (const m of css.matchAll(/--(background|foreground|primary|secondary|accent|muted-foreground|muted|border|card)\s*:\s*([^;}{]+)/g)) if (!vars[m[1]]) vars[m[1]] = m[2].trim().slice(0, 60);
+  for (const m of css.matchAll(/--([a-z][a-z0-9-]{0,30})\s*:\s*([^;}{]+)/gi)) {
+    const name = m[1].toLowerCase();
+    if (vars[name] || /^(tw-|color-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d)|^(destructive|popover|input|ring|chart|sidebar)/.test(name)) continue;
+    const hex = colourToHex(m[2]);
+    if (hex) vars[name] = hex;
+    if (Object.keys(vars).length >= 30) break;
+  }
+  // Classes on the first few page elements often name the page colours (for example "bg-ivory text-navy").
+  const body = html.slice(Math.max(0, html.search(/<body\b/i)));
+  const pageClasses = [...body.matchAll(/<(?:body|div|main|header|nav)\b[^>]*\bclass=["']([^"']{1,160})["']/gi)].slice(0, 4).map((x) => x[1].trim()).join(" | ");
   const hexes = new Map<string, number>();
   for (const m of css.matchAll(/#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g)) {
     const h = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
@@ -192,7 +244,7 @@ export function styleSignals(html: string, css: string, base: URL) {
   }
   for (const m of html.matchAll(/<link[^>]+rel=["'](?:apple-touch-icon|icon|shortcut icon)["'][^>]*>/gi)) add(m[0].match(/href=["']([^"']+)["']/i)?.[1]);
   add(html.match(/<meta[^>]+property=["']og:image["'][^>]*>/i)?.[0].match(/content=["']([^"']+)["']/i)?.[1]);
-  return { themeColor, vars, topHex, googleFonts: [...fonts].slice(0, 6), usedFonts: [...used], logos: logos.slice(0, 5) };
+  return { themeColor, vars, pageClasses, topHex, googleFonts: [...fonts].slice(0, 6), usedFonts: [...used], logos: logos.slice(0, 5) };
 }
 
 const lum = (hex: string) => {
@@ -218,7 +270,7 @@ Return ONLY a JSON object:
 "links":[{"term":"a word or short phrase a blog may use, such as a product or service name","path":"a path from the SITE LINKS list, copied exactly","label":"the page name"}],
 "theme":{"background":"#rrggbb page background, usually light","ink":"#rrggbb main text colour with good contrast on the background","muted":"#rrggbb softer text colour","accent":"#rrggbb the brand colour","line":"#rrggbb thin border colour","soft":"#rrggbb a slightly tinted panel colour","headingFont":"a font name from the style signals, or empty","bodyFont":"a font name from the style signals, or empty","logo":"one URL copied from LOGO CANDIDATES, or empty"},
 "occasions":[{"name":"festival, season or awareness day that suits this business and its region","date":"the next date, yyyy-mm-dd","fit":"what to write about"}]}
-Give 5 to 8 topic types and 8 to 12 ideas spread over the types. Topic types must fit this business, not a generic one. Do not repeat a blog title they already have or a type they already use (same meaning counts). Use plain words. For the theme, use only colours and fonts that appear in the STYLE SIGNALS (you may convert HSL values to hex). Give 8 to 20 links, only for pages in the SITE LINKS list. Give 6 to 10 occasions with real upcoming dates; they will be checked by a person.`;
+Give 5 to 8 topic types and 8 to 12 ideas spread over the types. Topic types must fit this business, not a generic one. Do not repeat a blog title they already have or a type they already use (same meaning counts). Use plain words. For the theme, use only colours and fonts that appear in the STYLE SIGNALS (all colours are already given as #rrggbb; names such as navy, ivory, sage or mist tell you what the site uses them for, and the page wrapper classes show which colour is the page background and which is the text). Give 8 to 20 links, only for pages in the SITE LINKS list. Give 6 to 10 occasions with real upcoming dates; they will be checked by a person.`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
@@ -376,7 +428,7 @@ ${titles || "(none)"}
 
 STYLE SIGNALS:
 theme-color: ${sig.themeColor || "(none)"}
-CSS variables: ${Object.entries(sig.vars).map(([k, v]) => `${k}=${v}`).join("; ") || "(none)"}
+Named colours (already #rrggbb): ${Object.entries(sig.vars).map(([k, v]) => `${k}=${v}`).join("; ") || "(none)"}\nClasses on the page wrapper and header: ${sig.pageClasses || "(none)"}
 Most used colours: ${sig.topHex.join(", ") || "(none)"}
 Google fonts: ${sig.googleFonts.join(", ") || "(none)"}
 Fonts used in CSS: ${sig.usedFonts.join(", ") || "(none)"}
