@@ -110,3 +110,24 @@ describe("the bot's prescription tools", () => {
     expect(pdf).toContain("serial: String(index + 1)");
   });
 });
+
+describe("the bot's invoice tools", () => {
+  it("are offered to the AI", () => {
+    expect(src).toContain('name: "list_my_invoices"');
+    expect(src).toContain('name: "send_invoice_pdf"');
+  });
+  it("only look inside the signed-in patient's own invoices", () => {
+    expect(src).toContain('.from("invoices")');
+    expect(caseBody("send_invoice_pdf")).toContain("patientInvoiceList(sb, patientId)");
+    expect(caseBody("list_my_invoices")).toContain("patientInvoiceList(sb, patientId)");
+  });
+  it("lists only invoices of confirmed appointments, never cancelled or merged ones", () => {
+    expect(src).toContain('["Confirmed", "Checked In", "Completed"]');
+    expect(src).toContain("!i.cancelled_at && !i.merged_into_invoice_id");
+  });
+  it("sends the PDF through the existing generator", () => {
+    const send = caseBody("send_invoice_pdf");
+    expect(send).toContain('sb.functions.invoke("generate-invoice-pdf"');
+    expect(send).toContain("ctx.sendMedia(");
+  });
+});

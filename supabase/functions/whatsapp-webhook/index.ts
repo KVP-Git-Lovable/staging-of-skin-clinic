@@ -35,6 +35,8 @@ const tools = [
   { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient. concern is the patient's primary concern in their own words (saved in the Investigation field).", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, concern: { type: "string" }, service: { type: "string", description: "Optional. Defaults to Consultation." } }, required: ["doctor_id", "date", "time"] } } },
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 past visits (appointments that were completed, checked in, or confirmed and whose time has passed), most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
+  { type: "function", function: { name: "list_my_invoices", description: "List the patient's invoices for their confirmed appointments (newest first, at most 10), each with its number in the list, date and service.", parameters: { type: "object", properties: {}, required: [] } } },
+  { type: "function", function: { name: "send_invoice_pdf", description: "Send one invoice PDF to the patient on WhatsApp, after they have chosen which one. n is the number from list_my_invoices.", parameters: { type: "object", properties: { n: { type: "integer", description: "The invoice's number in the list from list_my_invoices" } }, required: ["n"] } } },
   { type: "function", function: { name: "list_my_prescriptions", description: "List ALL of the patient's prescriptions with their appointment number and date, newest first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "send_prescription_pdf", description: "Send one of the patient's prescriptions to them on WhatsApp as a PDF. appointment_no is the appointment number shown in the list (like A-1234), or 'latest'.", parameters: { type: "object", properties: { appointment_no: { type: "string" } }, required: ["appointment_no"] } } },
   { type: "function", function: { name: "cancel_appointment", description: "Cancel an appointment after explicit patient confirmation.", parameters: { type: "object", properties: { appointment_id: { type: "string" } }, required: ["appointment_id"] } } },
@@ -62,6 +64,21 @@ const timesToOffer = (code: string | undefined, free: number[]): string[] =>
   code === "closed" || code === "window" || code === "grid" ? [] : free.map(formatMinutes);
 
 /** Shown as "Source: WhatsApp Bot" on the appointment in the app. */
+/** The patient's invoices for confirmed appointments (not cancelled or merged), newest first, at most 10. */
+async function patientInvoiceList(sb: any, patientId: string) {
+  const { data, error } = await sb.from("invoices")
+    .select("id, invoice_number, pdf_url, status, cancelled_at, merged_into_invoice_id, services, appointment:appointments!invoices_appointment_id_fkey(start_time, status, service)")
+    .eq("patient_id", patientId)
+    .not("appointment_id", "is", null)
+    .limit(100);
+  if (error) console.error("[whatsapp-webhook] invoice list failed:", error.message);
+  return ((data || []) as any[])
+    .filter((i) => i.appointment && ["Confirmed", "Checked In", "Completed"].includes(i.appointment.status)
+      && !i.cancelled_at && !i.merged_into_invoice_id && i.status !== "Cancelled")
+    .sort((a, b) => String(b.appointment.start_time).localeCompare(String(a.appointment.start_time)))
+    .slice(0, 10);
+}
+
 const BOT_SOURCE = "WhatsApp Bot";
 const doctorLabel = (d: any) => bookingDoctorName(d.first_name, d.last_name) || `Dr. ${d.first_name} ${d.last_name}`;
 
@@ -155,6 +172,33 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       // when, which service, which doctor. No notes, prices or payments.
       const { data } = await sb.from("appointments").select("id, service, start_time, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).in("status", [...PAST_VISIT_STATUSES]).lt("start_time", new Date().toISOString()).order("start_time", { ascending: false }).limit(5);
       return JSON.stringify({ past_appointments: (data || []).map((a: any) => ({ service: a.service || "Consultation", date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })), note: (data || []).length === 0 ? "No completed visits on record." : "Last 5 completed visits only." });
+    }
+    case "list_my_invoices": {
+      const list = await patientInvoiceList(sb, patientId);
+      return JSON.stringify({
+        count: list.length,
+        invoices: list.map((i, k) => ({ n: k + 1, date: formatIstDate(i.appointment.start_time), service: (i.services && i.services[0]) || i.appointment.service || "Consultation" })),
+        note: list.length === 0 ? "No invoices found for confirmed appointments." : "Newest first. Show every one as a numbered list with the date and service only (no amounts or invoice numbers), then ask which one they mean.",
+      });
+    }
+    case "send_invoice_pdf": {
+      const list = await patientInvoiceList(sb, patientId);
+      const pick = list[Number(args.n) - 1];
+      if (!pick) return JSON.stringify({ success: false, error: "That number is not in this patient's invoice list. Ask them to choose a number from the list." });
+      let url: string | null = pick.pdf_url || null;
+      if (!url) {
+        const { data, error } = await sb.functions.invoke("generate-invoice-pdf", { body: { invoiceId: pick.id, wait: true } });
+        if (error || !data?.url) {
+          console.error("[whatsapp-webhook] invoice pdf failed:", error?.message || data?.error);
+          return JSON.stringify({ success: false, error: "Could not prepare the invoice right now." });
+        }
+        url = data.url;
+      }
+      const when = formatIstDate(pick.appointment.start_time);
+      const sid = await ctx.sendMedia(url!, `Your invoice (${when})\nThe Skin Clinic, Mangalore`);
+      if (!sid) return JSON.stringify({ success: false, error: "The document could not be sent on WhatsApp. Please ask them to call the clinic." });
+      await sb.from("whatsapp_conversations").insert({ patient_id: patientId, phone: ctx.phone, direction: "outbound", role: "assistant", content: `[Invoice PDF sent: ${when}]`, message_sid: sid });
+      return JSON.stringify({ success: true, sent: { date: when } });
     }
     case "list_my_prescriptions": {
       const list = await patientPrescriptionList(sb, patientId);
@@ -678,6 +722,7 @@ INTENT HANDLING — work out what the patient means, even from short, vague, or 
 - Clinic timings, address, directions, phone, email: answer from CLINIC INFORMATION above (include the Google Maps link for address/directions) and offer to book.
 - Prices, services, treatments, packages: give general guidance and suggest a consultation for an accurate quote.
 - Orders, shop, delivery: the clinic does not take orders on WhatsApp. Say so politely and give the clinic phone numbers.
+- Invoices ("send invoice", "my bill", option 2 of the menu when they mean invoice): call list_my_invoices and show EVERY one as a numbered list with only the date and service, for example "1. 12 Nov 2026 - Facial". Then ask which one they mean. When they answer with a number or a date, call send_invoice_pdf with that invoice's n (work out n from the list) and reply with one short line that it has been sent. If there are none, say there is no invoice on record yet and give the clinic phone numbers. Never write amounts or invoice numbers yourself.
 - Prescriptions: if they ask for their prescriptions, call list_my_prescriptions and show EVERY one as a numbered list with ONLY the date (for example "1. 12 Nov 2026"). Do not show appointment numbers or any other code to the patient. Then ask which one they want sent. If they name one (by its number in your list or by its date) or say "latest", call send_prescription_pdf with that prescription's appointment_no from the tool result straight away - no further confirmation - and then tell them the PDF has been sent. If two prescriptions share a date, list both and ask them to choose by the list number. Never describe or read out the medicines in the chat. If none exist, say so and give the clinic phone numbers.
 - Reports and other records: explain that clinic staff will share them and offer to pass on the request.
 - Complaints, feedback, or "I want to talk to someone": apologise briefly, thank them, and offer to connect them with the clinic team on ${CLINIC_PHONES_TEXT}.
