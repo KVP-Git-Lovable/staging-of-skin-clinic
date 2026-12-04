@@ -1837,10 +1837,13 @@ const Appointments = () => {
               // The update template renders only the time (its {{2}} is the time alone)
               // and carries no quick-reply buttons, so a confirmation sent through it
               // reached the patient without a date and without Confirm/Modify/Cancel.
-              await supabase.functions.invoke("send-appointment-whatsapp", {
+              const { error: sendErr } = await supabase.functions.invoke("send-appointment-whatsapp", {
                 body: { phone, patientName, appointmentDate: apptDate, appointmentTime: apptTime, serviceName: serviceName || "-", patientGender: __notify.patientGender || null },
               });
-              toast.success("WhatsApp notification sent");
+              // invoke() reports a failed send in `error` instead of throwing, so without this check
+              // the toast said "sent" even when Twilio refused the message.
+              if (sendErr) toast.error(await edgeFunctionErrorMessage(sendErr, "The WhatsApp confirmation could not be sent."));
+              else toast.success("WhatsApp notification sent");
             }
           }
         }
@@ -1954,7 +1957,7 @@ const Appointments = () => {
         const phone = b?.patients?.phone;
         if (phone && APPOINTMENT_CONFIRMATION_WHATSAPP_ENABLED && shouldNotifyTimeChange({ prevStatus: b?.status, newStatus: b?.status, prevStart: b?.start_time, newStart })) {
           const when = new Date(newStart);
-          await supabase.functions.invoke("send-appointment-whatsapp", {
+          const { error: moveSendErr } = await supabase.functions.invoke("send-appointment-whatsapp", {
             body: {
               phone,
               patientName: `${b.patients.first_name || ""} ${b.patients.last_name || ""}`.trim() || b.patient_name || "Patient",
@@ -1964,7 +1967,8 @@ const Appointments = () => {
               patientGender: b.patients.gender || null,
             },
           });
-          toast.success("Patient told about the new time on WhatsApp");
+          if (moveSendErr) toast.error(await edgeFunctionErrorMessage(moveSendErr, "The WhatsApp message about the new time could not be sent."));
+          else toast.success("Patient told about the new time on WhatsApp");
         }
       } catch (e) {
         console.error("[appt-notify-move] error", e);
