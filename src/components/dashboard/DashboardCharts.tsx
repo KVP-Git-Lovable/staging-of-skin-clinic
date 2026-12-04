@@ -30,6 +30,7 @@ import {
 const STATUS_COLORS: Record<string, string> = {
   Completed: "hsl(var(--success))",
   Reserved: "hsl(var(--info))",
+  "WA Reserved": "hsl(var(--info))",
   Scheduled: "hsl(var(--info))",
   Confirmed: "hsl(174, 62%, 38%)",
   "Checked In": "hsl(var(--warning))",

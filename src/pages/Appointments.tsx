@@ -242,6 +242,7 @@ const DEFAULT_APPOINTMENT_FIELDS = [
 // Status → tailwind classes for calendar cards (background + border + text)
 const STATUS_CARD_CLASSES: Record<string, string> = {
   Reserved: "bg-info/15 border-info/30 text-info",
+  "WA Reserved": "bg-info/15 border-info/30 text-info",
   Confirmed: "bg-success/15 border-success/30 text-success",
   "Checked In": "bg-warning/15 border-warning/30 text-warning",
   Cancelled: "bg-destructive/15 border-destructive/30 text-destructive",
@@ -253,6 +254,7 @@ const STATUS_CARD_CLASSES: Record<string, string> = {
 // Status → tailwind classes for badges (sidebar, legend, table)
 const STATUS_BADGE_CLASSES: Record<string, string> = {
   Reserved: "bg-info/15 text-info border-info/30",
+  "WA Reserved": "bg-info/15 text-info border-info/30",
   Confirmed: "bg-success/15 text-success border-success/30",
   "Checked In": "bg-warning/15 text-warning border-warning/30",
   Cancelled: "bg-destructive/15 text-destructive border-destructive/30",

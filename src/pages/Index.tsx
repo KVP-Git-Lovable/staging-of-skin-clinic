@@ -44,6 +44,7 @@ const NEW_PATIENTS_CAP = 500;
 
 const statusColors: Record<string, string> = {
   Reserved: "bg-info/10 text-info",
+  "WA Reserved": "bg-info/10 text-info",
   Confirmed: "bg-primary/10 text-primary",
   "Checked In": "bg-warning/10 text-warning",
   Scheduled: "bg-info/10 text-info",

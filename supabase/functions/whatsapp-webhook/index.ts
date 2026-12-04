@@ -4,7 +4,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
-import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES, whyNotChangeable } from "../_shared/appointment-status.ts";
+import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES, statusForPatient, whyNotChangeable } from "../_shared/appointment-status.ts";
 import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
 import { formatIstDate, formatIstLongDate, formatIstTime, formatIstTimeShort, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
@@ -194,7 +194,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     }
     case "list_patient_appointments": {
       const { data } = await sb.from("appointments").select("id, service, start_time, status, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).gte("start_time", new Date().toISOString()).neq("status", "Cancelled").order("start_time", { ascending: true }).limit(10);
-      return JSON.stringify({ upcoming_appointments: (data || []).map((a: any) => ({ id: a.id, service: a.service, date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), status: a.status, doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })) });
+      return JSON.stringify({ upcoming_appointments: (data || []).map((a: any) => ({ id: a.id, service: a.service, date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), status: statusForPatient(a.status), doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })) });
     }
     case "list_past_appointments": {
       // Only this patient's own completed visits, newest first, and only what a patient may be told:
@@ -636,7 +636,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
           .map((a: any) => {
             const d = new Date(a.start_time);
             const when = d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: true });
-            return `- ${when} — ${a.service || "Consultation"} (status: ${a.status}, id: ${a.id})`;
+            return `- ${when} — ${a.service || "Consultation"} (status: ${statusForPatient(a.status)}, id: ${a.id})`;
           })
           .join("\n");
       }

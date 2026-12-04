@@ -7,7 +7,8 @@ const later = "2026-12-05T11:00:00+05:30";
 
 describe("which appointments the bot may change", () => {
   it("allows upcoming Reserved and Confirmed ones", () => {
-    expect(CHANGEABLE_STATUSES).toEqual(["Reserved", "Confirmed"]);
+    expect(CHANGEABLE_STATUSES).toEqual(["Reserved", "WA Reserved", "Confirmed"]);
+    expect(whyNotChangeable({ status: "WA Reserved", start_time: later }, now)).toBeNull();
     expect(whyNotChangeable({ status: "Reserved", start_time: later }, now)).toBeNull();
     expect(whyNotChangeable({ status: "Confirmed", start_time: later }, now)).toBeNull();
   });
@@ -51,5 +52,22 @@ describe("confirmation messages are laid out line by line", () => {
     expect(src).toContain("Please confirm your appointment:\nDoctor: *Dr. Vindya Pai*\nDate: *Monday, 7 December*\nTime: *11:00 AM*");
     expect(src).toContain("Please confirm the change:\nDoctor:");
     expect(src).toContain("Shall I book it?");
+  });
+});
+
+describe("the WA Reserved status", () => {
+  it("is what the bot saves, shown to patients as plain 'Reserved', and offered in the app", async () => {
+    const { BOT_BOOKED_STATUS, statusForPatient } = await import("../../supabase/functions/_shared/appointment-status");
+    const { MANUAL_APPOINTMENT_STATUSES, APPOINTMENT_STATUS_STYLES } = await import("../lib/appointmentStatus");
+    expect(BOT_BOOKED_STATUS).toBe("WA Reserved");
+    expect(statusForPatient("WA Reserved")).toBe("Reserved");
+    expect(statusForPatient("Confirmed")).toBe("Confirmed");
+    expect(MANUAL_APPOINTMENT_STATUSES).toContain("WA Reserved");
+    expect(APPOINTMENT_STATUS_STYLES["WA Reserved"]).toBeTruthy();
+  });
+  it("is coloured on every screen that colours statuses", () => {
+    for (const f of ["src/pages/Appointments.tsx", "src/pages/Index.tsx", "src/components/appointments/AppointmentDetailSheet.tsx", "src/components/dashboard/DashboardCharts.tsx"]) {
+      expect(readFileSync(f, "utf8"), f).toContain('"WA Reserved"');
+    }
   });
 });
