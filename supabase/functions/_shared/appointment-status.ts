@@ -17,3 +17,17 @@ export const BOT_BOOKED_STATUS = "Reserved";
  * Not included: Reserved (never confirmed), Cancelled, No Show.
  */
 export const PAST_VISIT_STATUSES = ["Completed", "Checked In", "Confirmed"] as const;
+
+/** Only a booking that is still waiting for the visit can be changed or cancelled on WhatsApp. */
+export const CHANGEABLE_STATUSES = ["Reserved", "Confirmed"] as const;
+
+/** Why a patient cannot change this appointment on WhatsApp, or null if they can. */
+export function whyNotChangeable(appt: { status: string; start_time: string }, now: Date = new Date()): string | null {
+  if (!(CHANGEABLE_STATUSES as readonly string[]).includes(appt.status)) {
+    return appt.status === "Cancelled"
+      ? "This appointment is already cancelled."
+      : `This appointment is marked ${appt.status}, so it cannot be changed here. Please call the clinic.`;
+  }
+  if (new Date(appt.start_time).getTime() <= now.getTime()) return "This appointment time has already passed.";
+  return null;
+}
