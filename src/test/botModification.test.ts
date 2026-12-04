@@ -25,12 +25,18 @@ describe("the bot's change and cancel tools", () => {
     expect(body("cancel_appointment")).toContain("whyNotChangeable(");
     expect(body("reschedule_appointment")).toContain("whyNotChangeable(");
   });
-  it("can move an appointment to another doctor under the same rules", () => {
+  it("changes only the date and time, keeping the same doctor", () => {
     const b = body("reschedule_appointment");
-    expect(b).toContain("args.new_doctor_id || appt.staff_id");
-    expect(b).toContain("changes.staff_id = doctorId");
+    expect(b).toContain("const doctorId: string | null = appt.staff_id;");
+    expect(b).not.toContain("staff_id =");
+    expect(b).not.toContain("new_doctor_id");
     expect(b).toContain("checkSlot(");
-    expect(src).toContain("new_doctor_id");
+    expect(src).not.toContain("new_doctor_id");
+    expect(src).toContain("Only the DATE and TIME can be changed here");
+  });
+  it("asks when to move it, and says a taken time is already booked", () => {
+    expect(src).toContain("When would you like to move it to?");
+    expect(src).toContain("Sorry, that time is already booked with Dr. <name>.");
   });
   it("tells the AI to confirm before changing or cancelling", () => {
     expect(src).toContain("CHANGING OR CANCELLING AN APPOINTMENT");

@@ -38,7 +38,7 @@ const tools = [
   { type: "function", function: { name: "list_my_prescriptions", description: "List ALL of the patient's prescriptions with their appointment number and date, newest first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "send_prescription_pdf", description: "Send one of the patient's prescriptions to them on WhatsApp as a PDF. appointment_no is the appointment number shown in the list (like A-1234), or 'latest'.", parameters: { type: "object", properties: { appointment_no: { type: "string" } }, required: ["appointment_no"] } } },
   { type: "function", function: { name: "cancel_appointment", description: "Cancel an appointment after explicit patient confirmation.", parameters: { type: "object", properties: { appointment_id: { type: "string" } }, required: ["appointment_id"] } } },
-  { type: "function", function: { name: "reschedule_appointment", description: "Change an upcoming appointment to a new date/time, and optionally to another doctor (new_doctor_id). Applies every booking rule and refuses past, cancelled or completed appointments.", parameters: { type: "object", properties: { appointment_id: { type: "string" }, new_date: { type: "string" }, new_time: { type: "string" }, new_doctor_id: { type: "string", description: "Only when the patient wants a different doctor." } }, required: ["appointment_id", "new_date", "new_time"] } } },
+  { type: "function", function: { name: "reschedule_appointment", description: "Change the date and time of an upcoming appointment (same doctor). Applies every booking rule and refuses past, cancelled or completed appointments.", parameters: { type: "object", properties: { appointment_id: { type: "string" }, new_date: { type: "string" }, new_time: { type: "string" } }, required: ["appointment_id", "new_date", "new_time"] } } },
 ];
 
 // The patient's own prescriptions: visits that have medicines on them, newest first.
@@ -245,13 +245,13 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     }
     case "reschedule_appointment": {
       const { appointment_id, new_date, new_time } = args;
-      const { data: appt } = await sb.from("appointments").select("id, patient_id, status, staff_id, start_time, doctor_name").eq("id", appointment_id).single();
+      const { data: appt } = await sb.from("appointments").select("id, patient_id, status, staff_id, start_time").eq("id", appointment_id).single();
       if (!appt || appt.patient_id !== patientId) return JSON.stringify({ success: false, error: "Appointment not found." });
       const blocked = whyNotChangeable(appt);
       if (blocked) return JSON.stringify({ success: false, error: blocked });
       const newStart = istDateTime(new_date, new_time);
       if (!newStart) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
-      const doctorId: string | null = args.new_doctor_id || appt.staff_id;
+      const doctorId: string | null = appt.staff_id;
       if (!doctorId) return JSON.stringify({ success: false, error: "This appointment has no doctor yet. Please call the clinic to change it." });
       const r = await slotsFor(sb, doctorId, new_date, appointment_id);
       if (!r) return JSON.stringify({ success: false, error: "Doctor not found." });
@@ -259,14 +259,10 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, free_times_with_this_doctor: timesToOffer(res.code, r.free) });
       const newEnd = new Date(newStart.getTime() + SLOT_MINUTES * 60000);
       const changes: any = { start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: BOT_BOOKED_STATUS };
-      if (doctorId !== appt.staff_id) {
-        changes.staff_id = doctorId;
-        if (appt.doctor_name) changes.doctor_name = r.name.replace(/^Dr\.\s*/, "");
-      }
       const { error } = await sb.from("appointments").update(changes).eq("id", appointment_id);
       if (error) return JSON.stringify({ success: false, error: error.message });
       const confirmationSent = await sendAndLogConfirmation(sb, ctx, patientId, patientName, newStart);
-      return JSON.stringify({ success: true, confirmation_message_sent: confirmationSent, doctor: r.name, doctor_changed: doctorId !== appt.staff_id, previous: { date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time) }, new_date: formatIstDate(newStart), new_time: formatIstTime(newStart) });
+      return JSON.stringify({ success: true, confirmation_message_sent: confirmationSent, doctor: r.name, previous: { date: formatIstDate(appt.start_time), time: formatIstTime(appt.start_time) }, new_date: formatIstDate(newStart), new_time: formatIstTime(newStart) });
     }
     case "list_shop_products": {
       const { category } = args;
@@ -685,9 +681,11 @@ BOOKING AN APPOINTMENT
 
 CHANGING OR CANCELLING AN APPOINTMENT
 - First find the appointment: if the patient has exactly one upcoming appointment, say which one you mean (doctor, date, time); if several, list them and ask which.
-- To change it, ask what they want to change: the day, the time, or the doctor. Ask for the new time first, the same way as for a new booking, and keep the same doctor unless they ask for another one (then use that doctor's id as new_doctor_id).
-- If the new time is not available, follow the same rules as for a new booking: "Sorry, Dr. <name> is not available at <time>." and the free times one per line.
-- Confirm in one short message: the old time, the new doctor, date and time, and ask "Shall I change it?". Only after a yes call reschedule_appointment.
+- Only the DATE and TIME can be changed here, never the doctor or anything else. If they ask to change the doctor or something else, say that is done by the clinic team and give the phone numbers.
+- Start by asking when they would like to move it: "When would you like to move it to? Please tell me the *date* and *time*." They reply with a date and time. If they give only one of the two, ask for the other.
+- Check the new time with the tools (check_doctor_availability for the appointment's own doctor). If it is free, go on to confirm.
+- If that time is already taken, say "Sorry, that time is already booked with Dr. <name>." Then show ALL the times in free_times_with_this_doctor, one time per line, and ask which one they want. For other reasons (the doctor is off, a time in the past, a Sunday) say "Sorry, Dr. <name> is not available at <time>." and list the free times the same way. If the time is outside our hours, say we are open from 10:00 AM to 7:15 PM and ask for another time.
+- Confirm in one short message: the old date and time and the new date and time, and ask "Shall I change it?". Only after a yes call reschedule_appointment.
 - To cancel, ask "Shall I cancel it?" and only after a clear yes call cancel_appointment. Never cancel or change on a vague message.
 - Appointments that are already cancelled, completed, checked in, or in the past cannot be changed: say so and give the clinic phone numbers.
 - After a change the patient receives the confirmation message with buttons, so reply with one short line and do not repeat the details. A changed appointment is Reserved again until the clinic team confirms it.
