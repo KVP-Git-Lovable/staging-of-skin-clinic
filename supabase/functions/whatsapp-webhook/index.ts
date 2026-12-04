@@ -36,7 +36,7 @@ const tools = [
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 past visits (appointments that were completed, checked in, or confirmed and whose time has passed), most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_my_invoices", description: "List the patient's invoices for their confirmed appointments (newest first, at most 10), each with its number in the list, date and service.", parameters: { type: "object", properties: {}, required: [] } } },
-  { type: "function", function: { name: "send_invoice_pdf", description: "Send one invoice PDF to the patient on WhatsApp, after they have chosen which one. n is the number from list_my_invoices.", parameters: { type: "object", properties: { n: { type: "integer", description: "The invoice's number in the list from list_my_invoices" } }, required: ["n"] } } },
+  { type: "function", function: { name: "send_invoice_pdf", description: "Send one invoice PDF to the patient on WhatsApp, after they have chosen which one. n is the number from list_my_invoices, counting from 1 (the first invoice is n=1).", parameters: { type: "object", properties: { n: { type: "integer", description: "The invoice's number in the list from list_my_invoices" } }, required: ["n"] } } },
   { type: "function", function: { name: "list_my_prescriptions", description: "List ALL of the patient's prescriptions with their appointment number and date, newest first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "send_prescription_pdf", description: "Send one of the patient's prescriptions to them on WhatsApp as a PDF. appointment_no is the appointment number shown in the list (like A-1234), or 'latest'.", parameters: { type: "object", properties: { appointment_no: { type: "string" } }, required: ["appointment_no"] } } },
   { type: "function", function: { name: "cancel_appointment", description: "Cancel an appointment after explicit patient confirmation.", parameters: { type: "object", properties: { appointment_id: { type: "string" } }, required: ["appointment_id"] } } },
@@ -165,13 +165,13 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     }
     case "list_patient_appointments": {
       const { data } = await sb.from("appointments").select("id, service, start_time, status, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).gte("start_time", new Date().toISOString()).neq("status", "Cancelled").order("start_time", { ascending: true }).limit(10);
-      return JSON.stringify({ upcoming_appointments: (data || []).map((a: any) => ({ id: a.id, service: a.service, date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), status: statusForPatient(a.status), doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })) });
+      return JSON.stringify({ upcoming_appointments: (data || []).map((a: any) => ({ id: a.id, service: a.service, date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), status: statusForPatient(a.status), doctor: a.staff ? doctorLabel(a.staff) : "Not assigned" })) });
     }
     case "list_past_appointments": {
       // Only this patient's own completed visits, newest first, and only what a patient may be told:
       // when, which service, which doctor. No notes, prices or payments.
       const { data } = await sb.from("appointments").select("id, service, start_time, staff:staff!appointments_staff_id_fkey(first_name, last_name)").eq("patient_id", patientId).in("status", [...PAST_VISIT_STATUSES]).lt("start_time", new Date().toISOString()).order("start_time", { ascending: false }).limit(5);
-      return JSON.stringify({ past_appointments: (data || []).map((a: any) => ({ service: a.service || "Consultation", date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), doctor: a.staff ? `Dr. ${a.staff.first_name} ${a.staff.last_name}` : "Not assigned" })), note: (data || []).length === 0 ? "No completed visits on record." : "Last 5 completed visits only." });
+      return JSON.stringify({ past_appointments: (data || []).map((a: any) => ({ service: a.service || "Consultation", date: formatIstDate(a.start_time), time: formatIstTime(a.start_time), doctor: a.staff ? doctorLabel(a.staff) : "Not assigned" })), note: (data || []).length === 0 ? "No completed visits on record." : "Last 5 completed visits only." });
     }
     case "list_my_invoices": {
       const list = await patientInvoiceList(sb, patientId);
@@ -183,7 +183,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     }
     case "send_invoice_pdf": {
       const list = await patientInvoiceList(sb, patientId);
-      const pick = list[Number(args.n) - 1];
+      const pick = list.length === 1 ? list[0] : list[Number(args.n) - 1];
       if (!pick) return JSON.stringify({ success: false, error: "That number is not in this patient's invoice list. Ask them to choose a number from the list." });
       let url: string | null = pick.pdf_url || null;
       if (!url) {
@@ -436,6 +436,23 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     log("parallel_loaded");
     // On a number shared by a family this is replaced below by the patient who has been verified.
     let patient = foundPatient;
+
+    // STOP / UNSUBSCRIBE works whether or not the AI is on: record it and confirm, nothing else.
+    if (OPT_OUT_RE.test(userBody || "") || OPT_OUT_RE.test(buttonText || "")) {
+      const digits = phone.replace(/\D/g, "");
+      if (digits.length >= 10) {
+        const { error: optErr } = await sb.from("comms_whatsapp_opt_outs").upsert(
+          { phone_last10: digits.slice(-10), patient_id: patient?.id ?? null, source: "inbound_stop", reason: "Replied STOP on WhatsApp" },
+          { onConflict: "phone_last10", ignoreDuplicates: true },
+        );
+        if (optErr) console.error("[whatsapp-webhook] opt-out save failed:", optErr.message);
+      }
+      const optReply = "You have been unsubscribed from promotional WhatsApp messages from The Skin Clinic. You may still receive appointment and billing updates. To receive offers again, please contact the clinic.";
+      const optSid = await sendWhatsAppReply(phone, optReply);
+      await sb.from("whatsapp_conversations").insert({ patient_id: patient?.id ?? null, phone, direction: "outbound", role: "assistant", content: optReply, message_sid: optSid });
+      log("done_opt_out");
+      return;
+    }
 
     // The bot is switched off unless the secret WHATSAPP_AI_BOT_ENABLED is exactly "true".
     // Off (the default, and how production runs): Confirm keeps its acknowledgement; every
@@ -714,6 +731,7 @@ New: *Tuesday, 8 December, 3:00 PM*
 Shall I change it? Only after a yes call reschedule_appointment.
 - To cancel, ask "Shall I cancel it?" and only after a clear yes call cancel_appointment. Never cancel or change on a vague message.
 - Appointments that are already cancelled, completed, checked in, or in the past cannot be changed: say so and give the clinic phone numbers.
+- After cancel_appointment succeeds, say clearly that the appointment is CANCELLED (a cancellation is immediate, so do NOT ask them to wait), then offer to book a new one.
 - After reschedule_appointment succeeds, the new time is only SAVED for the clinic to check. Reply with ONE short message, for example: "Thank you, <first name>. Please wait, I will check with the clinic and get back to you." Do not say it is changed or confirmed.
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
@@ -727,6 +745,7 @@ INTENT HANDLING — work out what the patient means, even from short, vague, or 
 - Reports and other records: explain that clinic staff will share them and offer to pass on the request.
 - Complaints, feedback, or "I want to talk to someone": apologise briefly, thank them, and offer to connect them with the clinic team on ${CLINIC_PHONES_TEXT}.
 - Small talk / thanks: reply briefly and warmly, then offer a next step.
+- Anything unrelated to the clinic (general knowledge, maths, sport, news, etc.): do not answer it. Politely say you can only help with the clinic and offer the three things you can help with.
 - Genuinely unclear: ask ONE short clarifying question — never reply "I don't understand".
 
 ${medicalRules(CLINIC_PHONES_TEXT)}
