@@ -10,7 +10,7 @@
  */
 
 /** A booking made or changed through WhatsApp waits for the front desk's confirmation call. */
-export const BOT_BOOKED_STATUS = "WA Reserved";
+export const BOT_BOOKED_STATUS = "Bot Reserved";
 
 /**
  * Past appointments that count as a visit the patient actually had.
@@ -18,11 +18,11 @@ export const BOT_BOOKED_STATUS = "WA Reserved";
  */
 export const PAST_VISIT_STATUSES = ["Completed", "Checked In", "Confirmed"] as const;
 
-/** What the patient is told: "WA Reserved" is only the front desk's label, patients just hear "reserved". */
+/** What the patient is told: "Bot Reserved" is only the front desk's label, patients just hear "reserved". */
 export const statusForPatient = (status: string): string => (status === BOT_BOOKED_STATUS ? "Reserved" : status);
 
 /** Only a booking that is still waiting for the visit can be changed or cancelled on WhatsApp. */
-export const CHANGEABLE_STATUSES = ["Reserved", "WA Reserved", "Confirmed"] as const;
+export const CHANGEABLE_STATUSES = ["Reserved", "Bot Reserved", "Confirmed"] as const;
 
 /** Why a patient cannot change this appointment on WhatsApp, or null if they can. */
 export function whyNotChangeable(appt: { status: string; start_time: string }, now: Date = new Date()): string | null {

@@ -4,10 +4,10 @@
 // after a migration collapsed live data down to Reserved/Confirmed/
 // Cancelled) - import from here instead of redefining the list locally.
 
-// "WA Reserved" is a booking the WhatsApp bot made or changed. It waits for the front desk to call
+// "Bot Reserved" is a booking the WhatsApp bot made or changed. It waits for the front desk to call
 // the patient and set it to Confirmed, exactly like Reserved.
 // Staff pick one of these directly (a status <Select>).
-export const MANUAL_APPOINTMENT_STATUSES = ["Reserved", "WA Reserved", "Confirmed", "Checked In", "Cancelled"] as const;
+export const MANUAL_APPOINTMENT_STATUSES = ["Reserved", "Bot Reserved", "Confirmed", "Checked In", "Cancelled"] as const;
 
 // The app sets these on its own - never offered in a manual status picker.
 // "Completed" fires when the appointment's own invoice becomes fully paid;
@@ -23,7 +23,7 @@ export type AppointmentStatus = (typeof ALL_APPOINTMENT_STATUSES)[number];
 
 export const APPOINTMENT_STATUS_STYLES: Record<string, string> = {
   Reserved: "bg-info/10 text-info",
-  "WA Reserved": "bg-info/10 text-info",
+  "Bot Reserved": "bg-info/10 text-info",
   Confirmed: "bg-primary/10 text-primary",
   "Checked In": "bg-warning/10 text-warning",
   Cancelled: "bg-destructive/10 text-destructive",

@@ -40,7 +40,7 @@ import { ALL_APPOINTMENT_STATUSES, MANUAL_APPOINTMENT_STATUSES } from "../lib/ap
 
 describe("appointment status in the bot", () => {
   it("a booking or change made on WhatsApp is Reserved, a status the app really has", () => {
-    expect(BOT_BOOKED_STATUS).toBe("WA Reserved");
+    expect(BOT_BOOKED_STATUS).toBe("Bot Reserved");
     expect(MANUAL_APPOINTMENT_STATUSES).toContain(BOT_BOOKED_STATUS);
     expect(src).toContain("status: BOT_BOOKED_STATUS");
     expect(src).not.toContain('status: "Scheduled"');

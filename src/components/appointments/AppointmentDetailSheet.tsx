@@ -110,7 +110,7 @@ const visitStatusOptions = ["Follow-up visit", "Recurring visit"];
 
 const STATUS_BADGE_CLASSES: Record<string, string> = {
   Reserved: "bg-info/15 text-info border-info/30",
-  "WA Reserved": "bg-info/15 text-info border-info/30",
+  "Bot Reserved": "bg-info/15 text-info border-info/30",
   Confirmed: "bg-success/15 text-success border-success/30",
   "Checked In": "bg-warning/15 text-warning border-warning/30",
   Cancelled: "bg-destructive/15 text-destructive border-destructive/30",
