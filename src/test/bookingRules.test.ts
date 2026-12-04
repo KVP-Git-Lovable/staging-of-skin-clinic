@@ -124,13 +124,12 @@ describe("the three booking doctors", () => {
     expect(bookingDoctorName("Devona", "Sequeira")).toBeNull();
     expect(bookingDoctorName("Chandrakumar", "Shetty")).toBeNull();
   });
-  it("the bot lists only those doctors, never offers 'any doctor', and writes plain text", () => {
+  it("the bot lists only those doctors, never offers 'any doctor', and keeps bold clean", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     expect(src).toContain("bookingDoctorName(d.first_name, d.last_name)");
     expect(src).toContain('NEVER offer an "any doctor" option');
-    expect(src).toContain("Never use asterisks");
-    expect(src).toContain('assistantText.replace(/\\*/g, "")');
-    expect(src).not.toContain("WhatsApp bold is one asterisk");
+    expect(src).toContain("WhatsApp bold is ONE asterisk");
+    expect(src).toContain("assistantText = cleanWhatsAppText(assistantText)");
   });
   it("shows every free time, not just the first few", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
@@ -150,5 +149,18 @@ describe("asking for the time first", () => {
     const r = checkSlot({ start: new Date("2026-12-04T09:00:00+05:30"), doctorName: "Dr. Vindya Pai", busy: [], now: new Date("2026-12-03T15:07:00+05:30") });
     expect(r.message).toBe("We are open from 10:00 AM to 7:15 PM.");
     expect(src).toContain('code === "window"');
+  });
+});
+
+describe("clean WhatsApp bold", () => {
+  it("keeps single-asterisk bold and fixes or removes everything else", async () => {
+    const { cleanWhatsAppText: c } = await import("../../supabase/functions/_shared/whatsapp-format");
+    expect(c("Which *day* would you like?")).toBe("Which *day* would you like?");
+    expect(c("Dr. **Punya** on **Friday, 4 December**")).toBe("Dr. *Punya* on *Friday, 4 December*");
+    expect(c("at * 3:00 PM *")).toBe("at *3:00 PM*");
+    expect(c("* first\n* second")).toBe("- first\n- second");
+    expect(c("one stray * star here")).toBe("one stray  star here");
+    expect(c("***triple***")).toBe("*triple*");
+    expect(c("no stars here")).toBe("no stars here");
   });
 });

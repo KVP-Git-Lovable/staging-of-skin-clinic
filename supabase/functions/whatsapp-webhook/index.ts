@@ -6,6 +6,7 @@ import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../_shared/appointment-status.ts";
 import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
+import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
 import { formatIstDate, formatIstLongDate, formatIstTime, formatIstTimeShort, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
@@ -670,7 +671,7 @@ BOOKING AN APPOINTMENT
 - Before booking, if you do not know the main concern, ask for it: "What is the main concern you would like to see the doctor about?" (for example Acne, Hair fall, Pigmentation, Skin allergy / rash, or their own words; they may skip it). Pass what they say as concern. Do not diagnose.
 - Then confirm in one short message: doctor, day, time and concern, and ask "Shall I book it?". Only after a yes, call book_appointment. If it says the time is no longer available, apologise and show the free times it returns, one per line.
 - Do not mention how long the appointment is.
-- Never use asterisks or any other text formatting. Write the doctor, date, time and concern in plain text.
+- Make the key details bold so they are easy to see: the doctor, the date, the time and the concern when you confirm or show them, and the key word in the question you ask, for example "Which *day* would you like?" or "Which *doctor* would you like to see?". WhatsApp bold is ONE asterisk directly before and ONE directly after the words, with no space inside: *Friday, 4 December*. Never use two asterisks, never put a space inside, never start a line with an asterisk, and never bold anything else.
 - After a booking or a change, the patient is sent the clinic's confirmation message with Confirm / I need to modify / I want to cancel buttons (the tool result says confirmation_message_sent). If it is true, do NOT repeat the date and time: reply with ONE short line, for example "Your appointment is reserved. I have sent the details above; please tap Confirm there." If it is false, give the details yourself and say the clinic team will call to confirm. Never say it is confirmed.
 
 INTENT HANDLING — work out what the patient means, even from short, vague, or mixed-language (Hinglish / Kannada-English) messages, and respond to that intent:
@@ -691,7 +692,7 @@ ${internalRules(CLINIC_PHONES_TEXT)}
 
 GUIDELINES:
 1. Be warm and concise — this is WhatsApp, keep replies short (under 800 chars when possible).
-2. Use the patient's first name. Use plain text (no markdown headings, bullets or links syntax). Never use asterisks (*) or underscores for formatting.
+2. Use the patient's first name. Use plain text (no markdown headings, bullets or links syntax). The only formatting allowed is WhatsApp bold with single asterisks, as described under BOOKING AN APPOINTMENT.
 3. Health questions: follow the MEDICAL QUESTIONS rules above exactly — general information only, never a diagnosis or a medicine, and offer a consultation.
 4. Always confirm before calling book_appointment, cancel_appointment, reschedule_appointment.
 5. Use numbered lists when showing options. Don't show raw UUIDs to the patient.
@@ -779,8 +780,8 @@ GUIDELINES:
     const ts = performance.now();
     // A long list (every prescription, for instance) goes out as several messages rather than being cut at 1,500 characters.
     let replySid: string | null = null;
-    // Plain text only: WhatsApp would show stray asterisks, so drop any the AI adds.
-    assistantText = assistantText.replace(/\*/g, "");
+    // Keep proper WhatsApp bold (*like this*) and remove any stray or doubled asterisks.
+    assistantText = cleanWhatsAppText(assistantText);
     for (const part of splitForWhatsApp(assistantText)) replySid = await sendWhatsAppReply(phone, part);
     log("twilio_send", `extra_ms=${(performance.now() - ts).toFixed(0)}`);
 
