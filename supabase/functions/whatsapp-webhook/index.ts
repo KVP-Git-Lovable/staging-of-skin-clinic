@@ -5,7 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES } from "../_shared/appointment-status.ts";
-import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, nextFreeMinutes, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
+import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { formatIstDate, formatIstLongDate, formatIstTime, formatIstTimeShort, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
@@ -101,6 +101,10 @@ async function sendAndLogConfirmation(sb: any, ctx: ToolContext, patientId: stri
 }
 
 // ---------- Booking rules helpers ----------
+/** Every free time to offer after a refusal. None when the day is closed or the time is outside opening hours (the patient is just told the hours). */
+const timesToOffer = (code: string | undefined, free: number[]): string[] =>
+  code === "closed" || code === "window" || code === "grid" ? [] : free.map(formatMinutes);
+
 /** Shown as "Source: WhatsApp Bot" on the appointment in the app. */
 const BOT_SOURCE = "WhatsApp Bot";
 const doctorLabel = (d: any) => bookingDoctorName(d.first_name, d.last_name) || `Dr. ${d.first_name} ${d.last_name}`;
@@ -158,9 +162,8 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const busy = await busyFor(sb, doctor_id, date);
       const res = checkSlot({ start: startDate, doctorName: r.name, busy, now: new Date() });
       if (res.ok) return JSON.stringify({ available: true, doctor_name: r.name, date, time });
-      const asked = istParts(startDate).minutes;
       const out: any = { available: false, reason: res.message, reason_code: res.code, doctor_name: r.name };
-      if (res.code !== "closed") out.next_free_times_with_this_doctor = nextFreeMinutes(r.free, asked, 2).map(formatMinutes);
+      out.free_times_with_this_doctor = timesToOffer(res.code, r.free);
       if (res.code === "doctor_hours") {
         const others: string[] = [];
         for (const d of await bookableDoctors(sb)) {
@@ -181,7 +184,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const r = await slotsFor(sb, doctor_id, date);
       if (!r) return JSON.stringify({ success: false, error: "Doctor not found." });
       const res = checkSlot({ start: startDate, doctorName: r.name, busy: await busyFor(sb, doctor_id, date), now: new Date() });
-      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, next_free_times_with_this_doctor: res.code === "closed" ? [] : nextFreeMinutes(r.free, istParts(startDate).minutes, 2).map(formatMinutes) });
+      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, free_times_with_this_doctor: timesToOffer(res.code, r.free) });
       const endDate = new Date(startDate.getTime() + SLOT_MINUTES * 60000);
       const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, reason_for_consultation: (concern || "").trim() || null, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: BOT_BOOKED_STATUS, source: BOT_SOURCE }).select("id, start_time").single();
       if (error) return JSON.stringify({ success: false, error: error.message });
@@ -248,7 +251,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const r = await slotsFor(sb, appt.staff_id, new_date, appointment_id);
       if (!r) return JSON.stringify({ success: false, error: "Doctor not found." });
       const res = checkSlot({ start: newStart, doctorName: r.name, busy: await busyFor(sb, appt.staff_id, new_date, appointment_id), now: new Date() });
-      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, next_free_times_with_this_doctor: res.code === "closed" ? [] : nextFreeMinutes(r.free, istParts(newStart).minutes, 2).map(formatMinutes) });
+      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, free_times_with_this_doctor: timesToOffer(res.code, r.free) });
       const newEnd = new Date(newStart.getTime() + SLOT_MINUTES * 60000);
       const { error } = await sb.from("appointments").update({ start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: BOT_BOOKED_STATUS }).eq("id", appointment_id);
       if (error) return JSON.stringify({ success: false, error: error.message });
@@ -659,10 +662,13 @@ BOOKING AN APPOINTMENT
 - From the patient's message, pick out the day, the time, the doctor and the main concern. Ask ONLY for what is missing, one short question at a time. Work out dates from today's date (for example "4th Dec", "tomorrow", "Monday") and send them to the tools as YYYY-MM-DD and HH:MM (24 hour). "afternoon 3" or a bare "3" means 3 PM; "morning 10" means 10 AM.
 - Call list_doctors to get doctor ids. The clinic has exactly these doctors: Dr. Vindya Pai, Dr. Punya and Dr. Ashwini. Use the names list_doctors returns, never invent a doctor, and NEVER offer an "any doctor" option.
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
-- If the message is unclear (for example only "tomorrow afternoon", or only a day): ask which doctor they would like and name the three doctors. Then call find_free_slots and show ALL of that doctor's free times for the day (or for the part of the day they asked for), not just a few. Write them in one compact line separated by commas, in time order, for example "10:00 AM, 10:15 AM, 10:30 AM". Do not guess times; offer only times a tool returned.
-- If the exact time is not available (already booked, the doctor is off, in the past, outside 10:00 AM to 7:15 PM, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." and offer the 2 next free times from next_free_times_with_this_doctor. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
+- ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What time would you like?" Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
+- If they give a time and it is free, go ahead and book it (after the concern and confirmation below).
+- If they ask what times are free, call find_free_slots and show them one per line.
+- If the time is not available (already booked, the doctor is off, in the past, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." Then show ALL the times in free_times_with_this_doctor, one time per line, and ask which one they would like. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
+- If the time is outside our hours (for example 9:00 AM), do not list times. Say we are open from 10:00 AM to 7:15 PM and ask what time within those hours suits them.
 - Before booking, if you do not know the main concern, ask for it: "What is the main concern you would like to see the doctor about?" (for example Acne, Hair fall, Pigmentation, Skin allergy / rash, or their own words; they may skip it). Pass what they say as concern. Do not diagnose.
-- Then confirm in one short message: doctor, day, time and concern, and ask "Shall I book it?". Only after a yes, call book_appointment. If it says the time is no longer available, apologise and offer the next times it returns.
+- Then confirm in one short message: doctor, day, time and concern, and ask "Shall I book it?". Only after a yes, call book_appointment. If it says the time is no longer available, apologise and show the free times it returns, one per line.
 - Do not mention how long the appointment is.
 - Never use asterisks or any other text formatting. Write the doctor, date, time and concern in plain text.
 - After a booking or a change, the patient is sent the clinic's confirmation message with Confirm / I need to modify / I want to cancel buttons (the tool result says confirmation_message_sent). If it is true, do NOT repeat the date and time: reply with ONE short line, for example "Your appointment is reserved. I have sent the details above; please tap Confirm there." If it is false, give the details yourself and say the clinic team will call to confirm. Never say it is confirmed.

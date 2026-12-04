@@ -80,7 +80,7 @@ export function checkSlot(opts: { start: Date; doctorName: string; busy: Busy[];
   if (start.getTime() <= now.getTime()) return { ok: false, code: "past", message: "That time has already passed." };
   if (p.minutes % SLOT_MINUTES !== 0) return { ok: false, code: "grid", message: "Appointments are on the quarter hour (:00, :15, :30, :45)." };
   if (p.minutes < OPEN_MINUTE || p.minutes > LAST_START_MINUTE) {
-    return { ok: false, code: "window", message: "We book between 10:00 AM and 7:15 PM." };
+    return { ok: false, code: "window", message: "We are open from 10:00 AM to 7:15 PM." };
   }
   const h = doctorHours(doctorName);
   if (p.minutes < h.from || p.minutes + SLOT_MINUTES > h.to) {

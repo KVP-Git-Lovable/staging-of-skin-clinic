@@ -91,7 +91,7 @@ describe("the bot uses the booking rules", () => {
   it("offers a free-slot lookup and tells the bot how to handle partial requests", () => {
     expect(src).toContain('name: "find_free_slots"');
     expect(src).toContain("BOOKING AN APPOINTMENT");
-    expect(src).toContain("next_free_times_with_this_doctor");
+    expect(src).toContain("free_times_with_this_doctor");
   });
 });
 
@@ -135,6 +135,20 @@ describe("the three booking doctors", () => {
   it("shows every free time, not just the first few", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     expect(src).toContain("free_times: free.map(formatMinutes)");
-    expect(src).toContain("show ALL of that doctor's free times");
+    expect(src).toContain("show ALL the times in free_times_with_this_doctor, one time per line");
+  });
+});
+
+describe("asking for the time first", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("asks for the time before listing any, and lists free times one per line only after a refusal", () => {
+    expect(src).toContain("ASK FOR THE TIME FIRST");
+    expect(src).toContain("one time per line");
+  });
+  it("answers an out-of-hours time with the opening hours instead of a list", () => {
+    expect(src).toContain("Say we are open from 10:00 AM to 7:15 PM");
+    const r = checkSlot({ start: new Date("2026-12-04T09:00:00+05:30"), doctorName: "Dr. Vindya Pai", busy: [], now: new Date("2026-12-03T15:07:00+05:30") });
+    expect(r.message).toBe("We are open from 10:00 AM to 7:15 PM.");
+    expect(src).toContain('code === "window"');
   });
 });
