@@ -451,6 +451,20 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     if (buttonIntent === "modify") aiUserBody = "I want to change the date and time of my appointment.";
     if (buttonIntent === "cancel") aiUserBody = "I want to cancel my appointment.";
     if (buttonIntent === "confirm") {
+      // The patient agrees to the time the clinic sent: the next upcoming "Bot Reserved" appointment
+      // becomes Confirmed. Appointments the clinic already confirmed are left as they are.
+      const { data: toConfirm, error: findErr } = await sb.from("appointments")
+        .select("id")
+        .eq("patient_id", patientId)
+        .eq("status", BOT_BOOKED_STATUS)
+        .gt("start_time", new Date().toISOString())
+        .order("start_time", { ascending: true })
+        .limit(1);
+      if (findErr) console.error("[whatsapp-webhook] confirm lookup failed:", findErr.message);
+      if (toConfirm?.[0]) {
+        const { error: confErr } = await sb.from("appointments").update({ status: "Confirmed" }).eq("id", toConfirm[0].id);
+        if (confErr) console.error("[whatsapp-webhook] confirm update failed:", confErr.message);
+      }
       const reply = `Thanks for confirming, ${patient.first_name}! 😊 See you soon.\nThe Skin Clinic, Mangalore`;
       const ts = performance.now();
       const sid = await sendWhatsAppReply(phone, reply);
