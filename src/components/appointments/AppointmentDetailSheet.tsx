@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { DateInput } from "@/components/shared/DateInput";
 import { ViewPrescriptionButton } from "@/components/prescriptions/ViewPrescriptionButton";
 import { withDrPrefix } from "@/lib/staffName";
+import { shouldNotifyTimeChange } from "@/lib/timeChangeNotice";
 import { MANUAL_APPOINTMENT_STATUSES, appointmentStatusLabel, showsAsBilled, BILLED_BADGE_CLASSES } from "@/lib/appointmentStatus";
 import { invoiceMapByAppointment, type VisitBill } from "@/lib/invoicesForAppointments";
 import { APPOINTMENT_CONFIRMATION_WHATSAPP_ENABLED } from "@/lib/whatsappNotifications";
@@ -1044,6 +1045,7 @@ export function AppointmentDetailSheet({ appointmentId, onClose, variant = "shee
         throw new Error("Enter a start and end time before saving.");
       }
       const prevStatus = appointment?.status || null;
+      const prevStart = appointment?.start_time || null;
       const prevStaffId = appointment?.staff_id || null;
       const newStatus = editStatus;
       const newStaffId = editStaffId || null;
@@ -1117,6 +1119,23 @@ export function AppointmentDetailSheet({ appointmentId, onClose, variant = "shee
               console.error("[appt-notify] update error", nErr);
               toast.error(await edgeFunctionErrorMessage(nErr, "The WhatsApp confirmation could not be sent."));
             } else toast.success("WhatsApp notification sent");
+          } else if (shouldNotifyTimeChange({ prevStatus, newStatus, prevStart, newStart: startDate }) && APPOINTMENT_CONFIRMATION_WHATSAPP_ENABLED) {
+            // The clinic could not take the time the bot asked for and moved it. Send the same
+            // confirmation message with the new date and time.
+            const { error: nErr } = await supabase.functions.invoke("send-appointment-whatsapp", {
+              body: {
+                phone,
+                patientName,
+                appointmentDate: apptDate,
+                appointmentTime: apptTime,
+                serviceName: editService || "-",
+                patientGender: (appointment as any)?.patients?.gender || null,
+              },
+            });
+            if (nErr) {
+              console.error("[appt-notify] time change error", nErr);
+              toast.error(await edgeFunctionErrorMessage(nErr, "The WhatsApp message about the new time could not be sent."));
+            } else toast.success("Patient told about the new time on WhatsApp");
           } else {
             console.log("[appt-notify] status not Confirmed/Cancelled or unchanged — skipping notification");
           }

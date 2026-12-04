@@ -125,6 +125,7 @@ import { VipBadge } from "@/components/shared/VipBadge";
 import { SurveyFill } from "@/components/surveys/SurveyFill";
 import { MicButton } from "@/components/shared/MicButton";
 import { TimePicker12h } from "@/components/shared/TimePicker12h";
+import { shouldNotifyTimeChange } from "@/lib/timeChangeNotice";
 import { MANUAL_APPOINTMENT_STATUSES, appointmentStatusLabel, showsAsBilled, BILLED_BADGE_CLASSES } from "@/lib/appointmentStatus";
 import { QueryTimeoutNotice } from "@/components/shared/QueryTimeoutNotice";
 import {
@@ -1941,10 +1942,33 @@ const Appointments = () => {
 
   const rescheduleAppointment = useMutation({
     mutationFn: async ({ id, newStart, newEnd }: { id: string; newStart: string; newEnd: string }) => {
+      // What the booking was before the move: a bot booking the clinic moves is told about it.
+      const { data: before } = await supabase
+        .from("appointments").select("status, start_time, service, patient_name, patients(first_name, last_name, phone, gender)").eq("id", id).maybeSingle();
       const { data: written, error } = await supabase
         .from("appointments").update({ start_time: newStart, end_time: newEnd }).eq("id", id).select("id");
       if (error) throw error;
       assertWrote(written);
+      try {
+        const b: any = before;
+        const phone = b?.patients?.phone;
+        if (phone && APPOINTMENT_CONFIRMATION_WHATSAPP_ENABLED && shouldNotifyTimeChange({ prevStatus: b?.status, newStatus: b?.status, prevStart: b?.start_time, newStart })) {
+          const when = new Date(newStart);
+          await supabase.functions.invoke("send-appointment-whatsapp", {
+            body: {
+              phone,
+              patientName: `${b.patients.first_name || ""} ${b.patients.last_name || ""}`.trim() || b.patient_name || "Patient",
+              appointmentDate: format(when, "dd MMM yyyy"),
+              appointmentTime: format(when, "hh:mm a"),
+              serviceName: b.service || "-",
+              patientGender: b.patients.gender || null,
+            },
+          });
+          toast.success("Patient told about the new time on WhatsApp");
+        }
+      } catch (e) {
+        console.error("[appt-notify-move] error", e);
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["appointments"] });

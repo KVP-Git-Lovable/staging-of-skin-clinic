@@ -51,8 +51,8 @@ describe("appointment status in the bot", () => {
     for (const s of PAST_VISIT_STATUSES) expect(ALL_APPOINTMENT_STATUSES).toContain(s);
     for (const s of ["Reserved", "Cancelled", "No Show"]) expect(PAST_VISIT_STATUSES as readonly string[]).not.toContain(s);
   });
-  it("tells the patient a booking is only reserved until the clinic calls", () => {
-    expect(src).toContain("only RESERVED");
+  it("tells the patient a booking is only a request until the clinic confirms", () => {
+    expect(src).toContain("is only a REQUEST until the clinic team confirms it");
   });
 });
 

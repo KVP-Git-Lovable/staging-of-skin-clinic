@@ -95,23 +95,22 @@ describe("the bot uses the booking rules", () => {
   });
 });
 
-describe("the booking confirmation template", () => {
+describe("waiting for the clinic to confirm", () => {
   const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
-  it("uses the clinic's quick-reply template with name, date and time", () => {
-    expect(src).toContain('"HX573389ff2eb6d900a0c6a0ea58c331ba"');
-    expect(src).toContain('ContentVariables: JSON.stringify({ "1": firstName, "2": dateText, "3": timeText })');
+  const body = (name: string) => { const i = src.indexOf(`case "${name}": {`); return src.slice(i, src.indexOf("\n    }\n", i)); };
+  it("does not send a confirmation template itself - the clinic confirms first", () => {
+    expect(src).not.toContain("sendConfirmationTemplate");
+    expect(src).not.toContain("ContentSid");
+    expect(body("book_appointment")).not.toContain("sendAndLogConfirmation");
+    expect(body("reschedule_appointment")).not.toContain("sendAndLogConfirmation");
   });
-  it("is sent after a booking and after a reschedule", () => {
-    const body = (name: string) => { const i = src.indexOf(`case "${name}": {`); return src.slice(i, src.indexOf("\n    }\n", i)); };
-    expect(body("book_appointment")).toContain("sendAndLogConfirmation(");
-    expect(body("reschedule_appointment")).toContain("sendAndLogConfirmation(");
+  it("tells the patient to wait while the clinic checks, and never that it is confirmed", () => {
+    expect(src).toContain("Please wait, I will check with the clinic and get back to you.");
+    expect(src).toContain("Never say it is confirmed or booked.");
   });
-  it("prints the date and time the way the template sample does", async () => {
-    const { formatIstLongDate, formatIstTimeShort } = await import("../../supabase/functions/_shared/ist-time");
-    const d = new Date("2026-12-04T15:00:00+05:30");
-    expect(formatIstLongDate(d)).toBe("Friday, 4 December 2026");
-    expect(formatIstTimeShort(d)).toBe("3:00 PM");
-    expect(formatIstTimeShort(new Date("2026-12-04T10:15:00+05:30"))).toBe("10:15 AM");
+  it("saves the request as Bot Reserved", () => {
+    expect(body("book_appointment")).toContain("status: BOT_BOOKED_STATUS");
+    expect(body("reschedule_appointment")).toContain("status: BOT_BOOKED_STATUS");
   });
 });
 
