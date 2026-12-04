@@ -71,3 +71,16 @@ describe("the Bot Reserved status", () => {
     }
   });
 });
+
+describe("the Modify and Cancel buttons (and the same words typed)", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("go to the AI as real requests instead of telling the patient to call", () => {
+    expect(src).toContain('if (buttonIntent === "modify") aiUserBody = "I want to change the date and time of my appointment."');
+    expect(src).toContain('if (buttonIntent === "cancel") aiUserBody = "I want to cancel my appointment."');
+    expect(src).toContain('{ role: "user", content: aiUserBody }');
+    expect(src).not.toContain("happy to help you change your appointment");
+  });
+  it("keep the fixed thank-you for Confirm only", () => {
+    expect(src).toContain('if (buttonIntent === "confirm") {');
+  });
+});

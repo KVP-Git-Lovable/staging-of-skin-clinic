@@ -445,12 +445,13 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
 
     // Appointment template quick-reply buttons — skip AI entirely
     const buttonIntent = detectButtonIntent(buttonText || "") || detectButtonIntent(userBody);
-    if (buttonIntent) {
-      const reply = buttonIntent === "confirm"
-        ? `Thanks for confirming, ${patient.first_name}! 😊 See you soon.\nThe Skin Clinic, Mangalore`
-        : `${buttonIntent === "cancel"
-            ? `Hi ${patient.first_name}, sorry to hear you'd like to cancel.`
-            : `Hi ${patient.first_name}, happy to help you change your appointment.`}\n\n${CLINIC_CALL_MESSAGE}`;
+    // Confirm gets a fixed thank-you. "I need to modify" and "I want to cancel" (the buttons, or the
+    // same words typed) go on to the AI as plain requests, so the bot can really change or cancel.
+    let aiUserBody = userBody;
+    if (buttonIntent === "modify") aiUserBody = "I want to change the date and time of my appointment.";
+    if (buttonIntent === "cancel") aiUserBody = "I want to cancel my appointment.";
+    if (buttonIntent === "confirm") {
+      const reply = `Thanks for confirming, ${patient.first_name}! 😊 See you soon.\nThe Skin Clinic, Mangalore`;
       const ts = performance.now();
       const sid = await sendWhatsAppReply(phone, reply);
       log("twilio_send", `extra_ms=${(performance.now() - ts).toFixed(0)}`);
@@ -685,7 +686,7 @@ GUIDELINES:
 8a. A new booking, or a changed appointment, is only a REQUEST until the clinic team confirms it. Tell the patient to wait while you check with the clinic. Never say it is confirmed or booked.
 9. If a request is outside what you can do, say so plainly and give the clinic numbers ${CLINIC_PHONES_TEXT}.`;
 
-    const aiMessages: any[] = [{ role: "system", content: systemPrompt }, ...historyMessages, { role: "user", content: userBody }];
+    const aiMessages: any[] = [{ role: "system", content: systemPrompt }, ...historyMessages, { role: "user", content: aiUserBody }];
 
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     if (!LOVABLE_API_KEY) {
