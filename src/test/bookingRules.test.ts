@@ -124,11 +124,17 @@ describe("the three booking doctors", () => {
     expect(bookingDoctorName("Devona", "Sequeira")).toBeNull();
     expect(bookingDoctorName("Chandrakumar", "Shetty")).toBeNull();
   });
-  it("the bot lists only those doctors, never offers 'any doctor', and asks in bold", () => {
+  it("the bot lists only those doctors, never offers 'any doctor', and writes plain text", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     expect(src).toContain("bookingDoctorName(d.first_name, d.last_name)");
     expect(src).toContain('NEVER offer an "any doctor" option');
-    expect(src).toContain("WhatsApp bold is one asterisk");
-    expect(src).toContain("Which *day* would you like?");
+    expect(src).toContain("Never use asterisks");
+    expect(src).toContain('assistantText.replace(/\\*/g, "")');
+    expect(src).not.toContain("WhatsApp bold is one asterisk");
+  });
+  it("shows every free time, not just the first few", () => {
+    const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+    expect(src).toContain("free_times: free.map(formatMinutes)");
+    expect(src).toContain("show ALL of that doctor's free times");
   });
 });
