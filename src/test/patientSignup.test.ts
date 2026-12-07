@@ -66,7 +66,7 @@ describe("the bot's sign-up chat", () => {
     expect(src.slice(src.indexOf("const row: any"), src.indexOf("const row: any") + 400)).not.toContain("registered_at");
     expect(src).toContain("Do not say whose profile it is");
   });
-  it("ends with the doctor question once the profile exists", () => {
-    expect(src).toContain("Now let's book your appointment. Which *doctor* would you like to see?");
+  it("ends with the normal welcome and its three options once the profile exists", () => {
+    expect(src).toContain("Your profile is created, ${created.first_name}. ✅\\n\\n${greetingReply(created.first_name)}");
   });
 });

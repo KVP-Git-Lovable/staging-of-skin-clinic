@@ -194,8 +194,8 @@ ${internalRules(CLINIC_PHONES_TEXT)}`;
     messages.push({ role: "system", content: "Reply to the patient's last message now." });
   }
   if (created) {
-    const doctors = (await bookableDoctors(sb)).map((d: any, i: number) => `${i + 1}. *${doctorLabel(d)}*`).join("\n");
-    return { created, text: `Your profile is created, ${created.first_name}. ✅\nNow let's book your appointment. Which *doctor* would you like to see?\n\n${doctors}` };
+    // Profile made: show the normal welcome with the three options.
+    return { created, text: `Your profile is created, ${created.first_name}. ✅\n\n${greetingReply(created.first_name)}` };
   }
   return { text: unregisteredNumberReply() };
 }
