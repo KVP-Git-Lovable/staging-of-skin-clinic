@@ -88,9 +88,18 @@ export function useBlogAgentState() {
           const { data, error } = await fetchShared();
           if (cancelled) return;
           if (!error && data) {
-            const occasions = data.occasions;
-            const settings = mergeSettings(data.settings);
+            let occasions = data.occasions;
+            let settings = mergeSettings(data.settings);
+            // A business profile saved in this browser before the shared database was ready is kept:
+            // it is adopted once, only when the shared database has no settings yet, so nothing shared is overwritten.
+            const local = readLocalRaw();
+            const adoptSettings = !data.settings && !!local?.settings?.profile?.name;
+            const adoptOccasions = adoptSettings && occasions.length === 0 && !!local?.occasions?.length;
+            if (adoptSettings) settings = mergeSettings(local?.settings);
+            if (adoptOccasions) occasions = local?.occasions ?? occasions;
             setState({ blogs: [...existingWebsiteBlogs(settings.profile), ...data.blogs], occasions, settings });
+            if (adoptSettings) void saveSettings(settings).then((r: { error?: { message?: string } }) => r?.error && fail("the settings", r.error));
+            if (adoptOccasions) void saveOccasions(occasions).then((r: { error?: { message?: string } }) => r?.error && fail("the calendar", r.error));
             setReason(null);
             setMode("shared");
             return;
