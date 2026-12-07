@@ -190,6 +190,7 @@ describe("free times are offered by part of the day", () => {
 });
 
 describe("a part-of-day answer", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
   it("makes the bot show the free times, and an empty AI reply is retried instead of sent vaguely", () => {
     expect(src).toContain("IMMEDIATELY call find_free_slots");
     expect(src).toContain("retriedEmpty");
