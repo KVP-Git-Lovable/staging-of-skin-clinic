@@ -1,5 +1,5 @@
 -- Blog Agent (Communications Center > Blog Agent).
--- Additive only: three NEW tables, one NEW helper function and one NEW storage bucket.
+-- Additive only: three NEW tables, one NEW helper function and NEW storage policies (the bucket is created separately).
 -- No existing table, column, function or policy is changed, so the published build keeps working.
 
 -- Who may use the Blog Agent: active staff whose role has the existing
@@ -98,9 +98,9 @@ END $$;
 
 -- Storage for blog pictures. The pictures are for a public blog, so they are read by address;
 -- each file sits in a folder named with the uploader's id, and only that person may change it.
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('blog-agent-media', 'blog-agent-media', true)
-ON CONFLICT (id) DO NOTHING;
+-- The bucket itself, 'blog-agent-media' (public), is created with the storage tool or in the
+-- Storage page, because the migration tool refuses SQL that writes to storage.buckets.
+-- These policies only mention the bucket by name, so they can be created before it exists.
 
 CREATE POLICY "Blog agent media are publicly readable"
 ON storage.objects FOR SELECT
