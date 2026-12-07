@@ -98,7 +98,7 @@ async function bookableDoctors(sb: any) {
 
 // ---------- New patient sign-up (a number the clinic does not know) ----------
 const SIGNUP_SOURCE = "WhatsApp Bot";
-const registerTool = [{ type: "function", function: { name: "register_patient", description: "Create the patient profile. Call it ONLY after the patient has seen all five details and said yes.", parameters: { type: "object", properties: { full_name: { type: "string", description: "first and last name" }, phone: { type: "string", description: "10 digit phone number" }, email: { type: "string" }, gender: { type: "string", description: "Male, Female or Other" }, age: { type: "integer" } }, required: ["full_name", "phone", "email", "gender", "age"] } } }];
+const registerTool = [{ type: "function", function: { name: "register_patient", description: "Create the patient profile. Call it ONLY after the patient has seen all five details and said yes.", parameters: { type: "object", properties: { full_name: { type: "string", description: "first and last name" }, phone: { type: "string", description: "10 digit phone number" }, email: { type: "string" }, gender: { type: "string", description: "Male, Female or Other" }, date_of_birth: { type: "string", description: "DD/MM/YY or DD/MM/YYYY, exactly as the patient wrote it" } }, required: ["full_name", "phone", "email", "gender", "date_of_birth"] } } }];
 
 /** Checks every answer, refuses duplicates, then creates the profile. Returns what the AI should hear. */
 async function registerPatient(sb: any, waPhone: string, args: any): Promise<{ result: string; created?: { id: string; first_name: string } }> {
@@ -115,7 +115,7 @@ async function registerPatient(sb: any, waPhone: string, args: any): Promise<{ r
   const row: any = {
     first_name: v.firstName, last_name: v.lastName, phone: waPhone, email: v.email, gender: v.gender,
     date_of_birth: v.dateOfBirth, source: SIGNUP_SOURCE,
-    notes: `Registered on WhatsApp. Age given: ${v.age} (date of birth is approximate: 1 January of the birth year).`,
+    notes: "Registered on WhatsApp.",
   };
   if (v.typedLast10 !== waLast10) row.alternate_phone = v.typedLast10;
   const { data, error } = await sb.from("patients").insert(row).select("id, first_name").single();
@@ -143,7 +143,7 @@ CREATING THE PROFILE
   2. Phone number: ask "What is your *phone number*? Is it this WhatsApp number, ${shown}? Reply *Yes* or type a different number." If they say yes, use ${waPhone}.
   3. Email id (required)
   4. Gender: ask "What is your *gender*?" and list 1. Male 2. Female 3. Other (a reply of 1, 2 or 3 means that option)
-  5. Age (a whole number)
+  5. Date of birth: ask "What is your *date of birth*? Please send it as DD/MM/YY, for example 25/03/95." Accept DD/MM/YYYY too. Never guess a date; if it is not a clear day, month and year, ask again.
 - If the patient wrote "hi" or asked to book, start with: "Hello! 👋 Welcome to The Skin Clinic, Mangalore. I couldn't find this number in our records, so let's create your profile first. It takes a minute." and then ask for the full name.
 - When you have all five, show them using EXACTLY this layout, one detail per line, a blank line, then the question:
 Please check your details:
@@ -151,7 +151,7 @@ Name: *<name>*
 Phone: *<phone>*
 Email: *<email>*
 Gender: *<gender>*
-Age: *<age>*
+Date of birth: *<DD/MM/YYYY>*
 
 Shall I create your profile?
 - Only after a clear yes call register_patient with the details. If they want to change something, change it and show the details again.

@@ -1,7 +1,7 @@
 /**
  * Creating a patient profile from WhatsApp for a number the clinic does not know.
  *
- * The bot asks for name, phone, email, gender and age. Every answer is checked here, in code,
+ * The bot asks for name, phone, email, gender and date of birth. Every answer is checked here, in code,
  * so a wrong or half-typed answer can never create a bad profile whatever the AI said.
  * Pure functions: no database, so they can be tested.
  *
@@ -9,8 +9,9 @@
  * - Phone: ten digits starting 6-9 (a leading +91 / 91 / 0 is dropped).
  * - Email is required and must look like an email.
  * - Gender: Male, Female or Other (1/2/3, m/f/o also accepted).
- * - Age 1 to 110. The patient table keeps a date of birth, so the age is saved as 1 January of the
- *   birth year, and a note says it came from an age, not an exact date.
+ * - Date of birth as DD/MM/YY (DD/MM/YYYY and - . separators also work). A two-digit year is read as
+ *   20YY, unless that would be in the future, then 19YY. It must be a real date, not in the future,
+ *   and not more than 110 years ago.
  */
 
 export interface SignupInput {
@@ -18,7 +19,7 @@ export interface SignupInput {
   phone?: unknown;
   email?: unknown;
   gender?: unknown;
-  age?: unknown;
+  date_of_birth?: unknown;
 }
 
 export interface SignupOk {
@@ -28,7 +29,8 @@ export interface SignupOk {
   email: string;
   gender: "Male" | "Female" | "Other";
   dateOfBirth: string;
-  age: number;
+  /** Shown back to the patient as DD/MM/YYYY. */
+  dobText: string;
   /** Ten digits of the number the patient typed. */
   typedLast10: string;
 }
@@ -65,25 +67,41 @@ export function validateSignup(input: SignupInput, now: Date = new Date(), india
   const gender = parseGender(input.gender);
   if (!gender) return { ok: false, error: "Gender must be Male, Female or Other. Ask again." };
 
-  const ageNum = Number(String(input.age ?? "").replace(/[^\d.]/g, ""));
-  if (!Number.isInteger(ageNum) || ageNum < 1 || ageNum > 110) {
-    return { ok: false, error: "The age must be a whole number from 1 to 110. Ask again." };
-  }
+  const dob = parseSignupDob(input.date_of_birth, now, indiaYear);
+  if (!dob.ok) return dob;
 
   const typed = last10(input.phone);
   if (!/^[6-9]\d{9}$/.test(typed)) {
     return { ok: false, error: "That phone number does not look right. It needs 10 digits. Ask again." };
   }
 
-  const year = indiaYear ?? new Date(now.getTime() + 5.5 * 3600 * 1000).getUTCFullYear();
   return {
     ok: true,
     firstName: titleCase(words[0]),
     lastName: words.slice(1).map(titleCase).join(" "), // may be empty: a last name is optional
     email,
     gender,
-    dateOfBirth: `${year - ageNum}-01-01`,
-    age: ageNum,
+    dateOfBirth: dob.iso,
+    dobText: dob.text,
     typedLast10: typed,
   };
+}
+
+/** DD/MM/YY or DD/MM/YYYY (separators / - .) to an ISO date. */
+export function parseSignupDob(raw: unknown, now: Date = new Date(), indiaYear?: number): { ok: true; iso: string; text: string } | SignupBad {
+  const bad: SignupBad = { ok: false, error: "The date of birth must be a real date as DD/MM/YY, for example 25/03/95. Ask again." };
+  const m = String(raw ?? "").trim().match(/^(\d{1,2})[\/.\-\s](\d{1,2})[\/.\-\s](\d{2}|\d{4})$/);
+  if (!m) return bad;
+  const ist = new Date(now.getTime() + 5.5 * 3600 * 1000);
+  const thisYear = indiaYear ?? ist.getUTCFullYear();
+  const day = Number(m[1]), month = Number(m[2]);
+  let year = Number(m[3]);
+  if (m[3].length === 2) year = 2000 + year > thisYear ? 1900 + year : 2000 + year;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return bad;
+  const today = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate());
+  if (d.getTime() > today) return { ok: false, error: "That date of birth is in the future. Ask again." };
+  if (thisYear - year > 110) return bad;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return { ok: true, iso: `${year}-${p(month)}-${p(day)}`, text: `${p(day)}/${p(month)}/${year}` };
 }

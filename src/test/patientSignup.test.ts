@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { last10, parseGender, validateSignup } from "../../supabase/functions/_shared/patient-signup";
 
-const good = { full_name: "suyog hegde", phone: "+91 91481 81465", email: "Suyog@Gmail.com", gender: "1", age: "23" };
+const good = { full_name: "suyog hegde", phone: "+91 91481 81465", email: "Suyog@Gmail.com", gender: "1", date_of_birth: "15/08/03" };
 
 describe("new patient sign-up rules", () => {
   it("accepts good answers and tidies them", () => {
@@ -13,7 +13,8 @@ describe("new patient sign-up rules", () => {
       expect(v.lastName).toBe("Hegde");
       expect(v.email).toBe("suyog@gmail.com");
       expect(v.gender).toBe("Male");
-      expect(v.dateOfBirth).toBe("2003-01-01");
+      expect(v.dateOfBirth).toBe("2003-08-15");
+      expect(v.dobText).toBe("15/08/2003");
       expect(v.typedLast10).toBe("9148181465");
     }
   });
@@ -37,9 +38,20 @@ describe("new patient sign-up rules", () => {
     expect(parseGender("robot")).toBeNull();
     expect(validateSignup({ ...good, gender: "x" }).ok).toBe(false);
   });
-  it("keeps age between 1 and 110", () => {
-    for (const a of ["0", "111", "abc", "", "2.5"]) expect(validateSignup({ ...good, age: a }).ok).toBe(false);
-    expect(validateSignup({ ...good, age: "110" }).ok).toBe(true);
+  it("reads the date of birth as DD/MM/YY", () => {
+    const at = new Date("2026-12-07T10:00:00Z");
+    const dob = (s: string) => { const v = validateSignup({ ...good, date_of_birth: s }, at); return v.ok ? v.dateOfBirth : null; };
+    expect(dob("25/03/95")).toBe("1995-03-25");
+    expect(dob("05/12/26")).toBe("2026-12-05");
+    expect(dob("25/03/27")).toBe("1927-03-25"); // 2027 would be in the future
+    expect(dob("5-3-1990")).toBe("1990-03-05");
+    expect(dob("25.03.1995")).toBe("1995-03-25");
+  });
+  it("refuses dates that are not real, in the future, or too old", () => {
+    const at = new Date("2026-12-07T10:00:00Z");
+    for (const s of ["31/02/95", "00/01/95", "12/13/95", "25/03", "abc", "", "08/12/2026", "01/01/1900"]) {
+      expect(validateSignup({ ...good, date_of_birth: s }, at).ok).toBe(false);
+    }
   });
   it("needs a ten digit Indian mobile number and drops +91 / 0", () => {
     expect(last10("+91 98765 43210")).toBe("9876543210");
