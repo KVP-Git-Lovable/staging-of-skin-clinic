@@ -5,7 +5,7 @@
  * so a wrong or half-typed answer can never create a bad profile whatever the AI said.
  * Pure functions: no database, so they can be tested.
  *
- * - Name needs a first and a last name (the patient table needs both).
+ * - Name needs a first name; the last name is optional (saved as empty, as the clinic already does).
  * - Phone: ten digits starting 6-9 (a leading +91 / 91 / 0 is dropped).
  * - Email is required and must look like an email.
  * - Gender: Male, Female or Other (1/2/3, m/f/o also accepted).
@@ -52,7 +52,7 @@ export function parseGender(raw: unknown): "Male" | "Female" | "Other" | null {
 export function validateSignup(input: SignupInput, now: Date = new Date(), indiaYear?: number): SignupOk | SignupBad {
   const name = String(input.full_name ?? "").trim().replace(/\s+/g, " ");
   const words = name.split(" ").filter(Boolean);
-  if (words.length < 2) return { ok: false, error: "I need the full name: first name and last name. Ask for it." };
+  if (words.length < 1) return { ok: false, error: "I need the patient's name. Ask for it." };
   if (!words.every((w) => /^[\p{L}][\p{L}.'-]*$/u.test(w)) || name.length > 80) {
     return { ok: false, error: "That name does not look right. Ask for the full name again, letters only." };
   }
@@ -79,7 +79,7 @@ export function validateSignup(input: SignupInput, now: Date = new Date(), india
   return {
     ok: true,
     firstName: titleCase(words[0]),
-    lastName: words.slice(1).map(titleCase).join(" "),
+    lastName: words.slice(1).map(titleCase).join(" "), // may be empty: a last name is optional
     email,
     gender,
     dateOfBirth: `${year - ageNum}-01-01`,

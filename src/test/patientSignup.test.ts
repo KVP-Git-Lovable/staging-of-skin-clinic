@@ -17,8 +17,11 @@ describe("new patient sign-up rules", () => {
       expect(v.typedLast10).toBe("9148181465");
     }
   });
-  it("needs a first and a last name", () => {
-    expect(validateSignup({ ...good, full_name: "Suyog" }).ok).toBe(false);
+  it("needs a first name; the last name is optional", () => {
+    const one = validateSignup({ ...good, full_name: "Megha" });
+    expect(one.ok && one.firstName).toBe("Megha");
+    expect(one.ok && one.lastName).toBe("");
+    expect(validateSignup({ ...good, full_name: "" }).ok).toBe(false);
     expect(validateSignup({ ...good, full_name: "Suyog 123" }).ok).toBe(false);
   });
   it("keeps names that are already mixed case", () => {
@@ -59,6 +62,8 @@ describe("the bot's sign-up chat", () => {
   });
   it("marks the profile as made by the WhatsApp bot, and never says whose profile a duplicate is", () => {
     expect(src).toContain('const SIGNUP_SOURCE = "WhatsApp Bot"');
+    // registered_at is filled in by the database itself; writing it makes the insert fail
+    expect(src.slice(src.indexOf("const row: any"), src.indexOf("const row: any") + 400)).not.toContain("registered_at");
     expect(src).toContain("Do not say whose profile it is");
   });
   it("ends with the doctor question once the profile exists", () => {

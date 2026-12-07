@@ -114,7 +114,7 @@ async function registerPatient(sb: any, waPhone: string, args: any): Promise<{ r
   }
   const row: any = {
     first_name: v.firstName, last_name: v.lastName, phone: waPhone, email: v.email, gender: v.gender,
-    date_of_birth: v.dateOfBirth, source: SIGNUP_SOURCE, registered_at: new Date().toISOString(),
+    date_of_birth: v.dateOfBirth, source: SIGNUP_SOURCE,
     notes: `Registered on WhatsApp. Age given: ${v.age} (date of birth is approximate: 1 January of the birth year).`,
   };
   if (v.typedLast10 !== waLast10) row.alternate_phone = v.typedLast10;
@@ -139,7 +139,7 @@ async function runRegistrationChat(sb: any, waPhone: string, userBody: string, h
 
 CREATING THE PROFILE
 - Collect exactly these five details, in this order, ONE short question at a time (skip any the patient has already given, in any message, and never ask twice):
-  1. Full name (first name and last name)
+  1. Name (first name is required; the last name is optional, so if they give only one name accept it and do not ask again)
   2. Phone number: ask "What is your *phone number*? Is it this WhatsApp number, ${shown}? Reply *Yes* or type a different number." If they say yes, use ${waPhone}.
   3. Email id (required)
   4. Gender: ask "What is your *gender*?" and list 1. Male 2. Female 3. Other (a reply of 1, 2 or 3 means that option)
