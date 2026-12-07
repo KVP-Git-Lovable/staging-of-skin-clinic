@@ -11,7 +11,7 @@ STABLE SECURITY DEFINER
 SET search_path TO 'public'
 AS $$
   SELECT auth.uid() IS NOT NULL AND (
-    public.is_admin_staff()
+    public.is_admin_user()
     OR EXISTS (
       SELECT 1
         FROM public.staff s
