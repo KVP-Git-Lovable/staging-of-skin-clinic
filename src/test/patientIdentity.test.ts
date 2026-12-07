@@ -200,3 +200,12 @@ describe("the bot politely refuses business and internal questions", () => {
     expect(src).toContain('.eq("is_active", true).neq("role", "Admin")');
   });
 });
+
+describe("a database error is not 'number not registered'", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("retries the lookup, and tells the patient to try again instead of saying the number is unknown", () => {
+    expect(src).toContain("failed: true");
+    expect(src).toContain("if (!patient && lookupFailed)");
+    expect(src).toContain("something went wrong on our side");
+  });
+});

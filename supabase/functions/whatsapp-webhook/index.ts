@@ -354,15 +354,33 @@ function normalizeIncomingPhone(twilioFrom: string): string {
  * it needs the appointments to decide, and because one copy of it cannot
  * disagree with another.
  */
-async function findPatientByPhone(sb: any, phone: string) {
-  const { data: patientId, error } = await sb.rpc("whatsapp_patient_for_phone", { p_phone: phone });
-  if (error || !patientId) return null;
-  const { data } = await sb
-    .from("patients")
-    .select("id, first_name, last_name, phone, gender, date_of_birth, skin_type, skin_concerns, allergies, current_medications, medical_history")
-    .eq("id", patientId)
-    .maybeSingle();
-  return data || null;
+/**
+ * The patient on this number, or null. A database ERROR is retried twice and is NOT the same as
+ * "not registered": the result says failed so the caller can say "try again" instead of
+ * telling a registered patient their number is unknown.
+ */
+async function findPatientByPhone(sb: any, phone: string): Promise<{ patient: any; failed: boolean }> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: patientId, error } = await sb.rpc("whatsapp_patient_for_phone", { p_phone: phone });
+    if (error) {
+      console.error("[whatsapp-webhook] patient lookup failed (attempt " + (attempt + 1) + "):", error.message);
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      continue;
+    }
+    if (!patientId) return { patient: null, failed: false };
+    const { data, error: readErr } = await sb
+      .from("patients")
+      .select("id, first_name, last_name, phone, gender, date_of_birth, skin_type, skin_concerns, allergies, current_medications, medical_history")
+      .eq("id", patientId)
+      .maybeSingle();
+    if (readErr) {
+      console.error("[whatsapp-webhook] patient read failed (attempt " + (attempt + 1) + "):", readErr.message);
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      continue;
+    }
+    return { patient: data || null, failed: false };
+  }
+  return { patient: null, failed: true };
 }
 
 async function sendWhatsAppReply(toPhone: string, body: string, mediaUrl?: string): Promise<string | null> {
@@ -439,7 +457,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     log("start");
 
     // Run independent calls in parallel: persist inbound, lookup patient, fetch history.
-    const [, foundPatient, historyRes] = await Promise.all([
+    const [, lookup, historyRes] = await Promise.all([
       sb.from("whatsapp_conversations").insert({
         phone, direction: "inbound", role: "user", content: userBody, message_sid: messageSid,
       }),
@@ -451,6 +469,8 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
         .order("created_at", { ascending: false })
         .limit(20),
     ]);
+    const foundPatient = lookup.patient;
+    const lookupFailed = lookup.failed;
     log("parallel_loaded");
     // On a number shared by a family this is replaced below by the patient who has been verified.
     let patient = foundPatient;
@@ -503,6 +523,14 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       });
       if (patient) sb.from("whatsapp_conversations").update({ patient_id: patient.id }).eq("message_sid", messageSid).is("patient_id", null).then(() => {});
       log(buttonIntent === "confirm" ? "done_button_confirm" : "done_fixed_reply");
+      return;
+    }
+
+    if (!patient && lookupFailed) {
+      const retryText = "Sorry, something went wrong on our side just now. Please send your message again in a minute, or call us on " + CLINIC_PHONES_TEXT + ".\nThe Skin Clinic, Mangalore";
+      const retrySid = await sendWhatsAppReply(phone, retryText);
+      await sb.from("whatsapp_conversations").insert({ phone, direction: "outbound", role: "assistant", content: retryText, message_sid: retrySid });
+      log("done_lookup_failed");
       return;
     }
 
