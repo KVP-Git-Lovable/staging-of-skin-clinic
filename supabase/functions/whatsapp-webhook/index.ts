@@ -104,7 +104,25 @@ async function slotsFor(sb: any, doctorId: string, ymd: string, excludeId?: stri
   return { name, free: freeSlotMinutes({ ymd, doctorName: name, busy, now: new Date() }) };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The AI sometimes passes a doctor's name ("Punya", "Dr. Ashwini") instead of the id. Turn it into the id. */
+async function resolveDoctorId(sb: any, value: unknown): Promise<string | null> {
+  const v = String(value ?? "").trim();
+  if (v.toLowerCase() === "any") return "any";
+  const doctors = await bookableDoctors(sb);
+  if (UUID_RE.test(v)) return doctors.some((d: any) => d.id === v) ? v : null;
+  const wanted = bookingDoctorName(v, "");
+  const hit = doctors.find((d: any) => wanted && doctorLabel(d) === wanted);
+  return hit ? hit.id : null;
+}
+
 async function executeTool(sb: any, toolName: string, args: any, patientId: string, patientName: string, ctx: ToolContext) {
+  if (["find_free_slots", "check_doctor_availability", "book_appointment"].includes(toolName)) {
+    const id = await resolveDoctorId(sb, args?.doctor_id);
+    if (!id) return JSON.stringify({ success: false, available: false, error: "Unknown doctor. Use list_doctors and pass one of those ids." });
+    args = { ...args, doctor_id: id };
+  }
   switch (toolName) {
     case "list_doctors": {
       const doctors = await bookableDoctors(sb);
@@ -701,7 +719,7 @@ BOOKING AN APPOINTMENT
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
 - ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What *time* would you like?" (they may also answer morning, afternoon or evening). Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
 - If they give a time and it is free, go ahead and book it (after the concern and confirmation below).
-- If the patient answers with a part of the day ("morning", "afternoon", "evening", "forenoon", "after lunch", "evening time"), that is a request to see the free times: IMMEDIATELY call find_free_slots with the doctor and date you already have and part_of_day set to what they said, then show ALL the free times in that part, one per line, and ask which one they want. Never answer such a message with a general "how can I help" reply. If they give an exact time instead, use that and carry on as normal.
+- If the patient answers with a part of the day ("morning", "afternoon", "evening", "forenoon", "after lunch", "evening time"), that is a request to see the free times: IMMEDIATELY call find_free_slots with the doctor and date you already have and part_of_day set to what they said, then show ALL the free times in that part, one per line, and ask which one they want. Never answer such a message with a general "how can I help" reply. If you offered to show the other parts of the day and they say yes, call find_free_slots for those parts (the doctor and date are in the chat) and show the times. Pass the doctor's id from list_doctors as doctor_id. If they give an exact time instead, use that and carry on as normal.
 - If they ask what times are free, call find_free_slots. If they have not said a part of the day, ask "Morning, afternoon or evening?" first (morning is before 12:00 PM, afternoon 12:00 PM to 4:59 PM, evening 5:00 PM onwards), then show that part one time per line.
 - If the time is not available (already booked, the doctor is off, in the past, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." Then show ONLY the times in free_times_in_requested_part (the morning, afternoon or evening they asked for), one time per line, with the part named, for example "Here are the other *Morning* times with Dr. Ashwini:". If other_parts_with_free_slots is not empty, add one short line such as "We also have slots in the *Afternoon* and *Evening*. Would you like to see them?" and show those times only if they say yes (call find_free_slots with part_of_day). If free_times_in_requested_part is empty, say there is nothing left in the <part> and offer the other parts that have room. Morning is before 12:00 PM, afternoon is 12:00 PM to 4:59 PM, evening is 5:00 PM onwards. Then ask which one they would like. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
 - If the time is outside our hours (for example 9:00 AM), do not list times. Say we are open from 10:00 AM to 7:15 PM and ask what time within those hours suits them.

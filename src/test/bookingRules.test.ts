@@ -196,3 +196,12 @@ describe("a part-of-day answer", () => {
     expect(src).toContain("retriedEmpty");
   });
 });
+
+describe("doctor given by name", () => {
+  const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("is turned into the doctor's id, and an unknown doctor is an error, not 'no slots'", () => {
+    expect(src).toContain("async function resolveDoctorId");
+    expect(src).toContain("Unknown doctor. Use list_doctors");
+    expect(src).toContain('["find_free_slots", "check_doctor_availability", "book_appointment"]');
+  });
+});
