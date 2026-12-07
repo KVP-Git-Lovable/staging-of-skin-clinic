@@ -747,6 +747,129 @@ export type Database = {
           },
         ]
       }
+      blog_agent_blogs: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          faq: NonNullable<Json>
+          id: string
+          intro: string
+          no_link: NonNullable<Json>
+          pictures: NonNullable<Json>
+          planned_date: string | null
+          sections: NonNullable<Json>
+          seo: NonNullable<Json>
+          status: string
+          title: string
+          type: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          faq?: NonNullable<Json>
+          id?: string
+          intro?: string
+          no_link?: NonNullable<Json>
+          pictures?: NonNullable<Json>
+          planned_date?: string | null
+          sections?: NonNullable<Json>
+          seo?: NonNullable<Json>
+          status?: string
+          title?: string
+          type?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          faq?: NonNullable<Json>
+          id?: string
+          intro?: string
+          no_link?: NonNullable<Json>
+          pictures?: NonNullable<Json>
+          planned_date?: string | null
+          sections?: NonNullable<Json>
+          seo?: NonNullable<Json>
+          status?: string
+          title?: string
+          type?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      blog_agent_occasions: {
+        Row: {
+          conf: string
+          created_at: string
+          custom: boolean
+          date: string | null
+          fit: string
+          id: string
+          is_on: boolean
+          lead: number
+          name: string
+          region: string
+          until: string | null
+          updated_at: string
+          yearly: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          conf?: string
+          created_at?: string
+          custom?: boolean
+          date?: string | null
+          fit?: string
+          id: string
+          is_on?: boolean
+          lead?: number
+          name: string
+          region?: string
+          until?: string | null
+          updated_at?: string
+          yearly?: boolean
+        }
+        Update: {
+          conf?: string
+          created_at?: string
+          custom?: boolean
+          date?: string | null
+          fit?: string
+          id?: string
+          is_on?: boolean
+          lead?: number
+          name?: string
+          region?: string
+          until?: string | null
+          updated_at?: string
+          yearly?: boolean
+        }
+        Relationships: []
+      }
+      blog_agent_settings: {
+        Row: {
+          created_at: string
+          key: string
+          updated_at: string
+          value: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          key: string
+          updated_at?: string
+          value: NonNullable<Json>
+        }
+        Update: {
+          created_at?: string
+          key?: string
+          updated_at?: string
+          value?: NonNullable<Json>
+        }
+        Relationships: []
+      }
       bolna_booking_logs: {
         Row: {
           appointment_id: string | null
@@ -8361,6 +8484,7 @@ export type Database = {
         Args: { _column: string; _sql_type: string; _table: string }
         Returns: undefined
       }
+      blog_agent_can: { Args: { _action: string }; Returns: boolean }
       can_manage_feedback_rca: {
         Args: Record<PropertyKey, never>
         Returns: boolean
