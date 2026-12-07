@@ -1,7 +1,7 @@
 // Blog Agent: shared types. Everything in src/components/blog-agent is new and
 // self-contained; it does not import from or change any existing feature.
 
-export type BlogStatus = "Draft" | "Ready" | "Existing";
+export type BlogStatus = "Draft" | "In Review" | "Approved" | "Ready" | "Published" | "Existing";
 
 export interface BlogSection {
   h: string;
@@ -41,11 +41,20 @@ export interface Blog {
     title: string;
     description: string;
     slug: string;
+    /** The search score when the blog was last checked, and when. */
+    score?: number;
+    checkedAt?: string;
   };
   /** Link targets the writer removed for this blog. */
   noLink: Record<string, boolean>;
   /** True for blogs that already exist on the website (read-only here). */
   existing?: boolean;
+  /** Version of the shared copy this one is based on. Empty until the blog reaches the cloud. */
+  version?: number;
+  approvedAt?: string;
+  /** Recorded by hand for now: the website is not connected. */
+  publishedAt?: string;
+  publishedUrl?: string;
 }
 
 export interface TopicType {
@@ -71,6 +80,8 @@ export interface Occasion {
   region: string;
   fit: string;
   custom?: boolean;
+  /** Version of the shared copy this one is based on. */
+  version?: number;
 }
 
 export interface AgentSettings {
@@ -90,6 +101,8 @@ export interface AgentSettings {
   types: TopicType[];
   /** The business this agent writes for. Nothing about a business is built into the code. */
   profile?: BusinessProfile;
+  /** Topic ideas the AI suggested, by topic type id ("_any" for no type). Shared by everyone. */
+  ideas?: Record<string, string[]>;
 }
 
 export interface BlogTheme {

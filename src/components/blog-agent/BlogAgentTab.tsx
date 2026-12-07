@@ -6,6 +6,7 @@ import BlogEditor from "./BlogEditor";
 import CalendarView from "./CalendarView";
 import HomeView from "./HomeView";
 import SettingsView from "./SettingsView";
+import { ConflictDialog, OfflineBanner, SaveIndicator } from "./SyncBar";
 import { useBlogAgentState } from "./store";
 import type { Blog } from "./types";
 
@@ -71,7 +72,11 @@ export default function BlogAgentTab() {
         </div>
       )}
       {api.mode === "shared" && (
-        <p className="text-xs text-muted-foreground">Saved in the shared database. Everyone with access sees the same blogs on any computer. Nothing is deleted automatically.</p>
+        <div className="space-y-2">
+          <OfflineBanner api={api} />
+          <SaveIndicator api={api} />
+          <ConflictDialog api={api} />
+        </div>
       )}
 
       {api.mode !== "loading" && api.mode !== "error" && (open ? (

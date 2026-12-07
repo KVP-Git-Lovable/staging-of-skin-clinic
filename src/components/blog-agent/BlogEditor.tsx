@@ -99,14 +99,33 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
     }
   };
 
+  const needApproval = settings.approver === "manager";
+  /** Checks the blog, then moves it on: straight to Ready, or to In Review when a manager approves first. */
   const markReady = () => {
     if (ready.problems.length) {
       setStep("check");
       toast({ title: "Please fix the red items first", variant: "destructive" });
       return;
     }
-    api.updateBlog(blog.id, { status: "Ready" });
-    toast({ title: "Marked as ready", description: "It stays saved here. Publishing to the website is not connected yet." });
+    const checked = { ...blog.seo, score: ready.score, checkedAt: new Date().toISOString() };
+    if (needApproval) {
+      api.updateBlog(blog.id, { status: "In Review", seo: checked });
+      toast({ title: "Sent for approval", description: "A manager can now approve it. Everyone with access sees it as In Review." });
+    } else {
+      api.updateBlog(blog.id, { status: "Ready", seo: checked });
+      toast({ title: "Marked as ready", description: "It stays saved here. Publishing to the website is not connected yet." });
+    }
+    onBack();
+  };
+  const approve = () => {
+    api.updateBlog(blog.id, { status: "Approved", approvedAt: new Date().toISOString() });
+    toast({ title: "Approved", description: "It is saved as Approved for everyone." });
+    onBack();
+  };
+  const [pubUrl, setPubUrl] = useState(blog.publishedUrl ?? "");
+  const markPublished = () => {
+    api.updateBlog(blog.id, { status: "Published", publishedAt: new Date().toISOString(), publishedUrl: pubUrl.trim() || undefined });
+    toast({ title: "Marked as published", description: "This only records it here. The website is not connected, so nothing was sent." });
     onBack();
   };
 
@@ -120,9 +139,11 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
   /** "Save as draft": saves right now and keeps the blog as a draft. */
   const saveAsDraft = async () => {
     setSaving(true);
-    const r = await api.saveBlogNow({ ...blog, status: "Draft" });
+    const r = await api.saveBlogNow({ ...blog, status: "Draft", seo: { ...blog.seo, score: ready.score, checkedAt: new Date().toISOString() } });
     setSaving(false);
-    if (r.ok) {
+    if (r.ok && r.pending) {
+      toast({ title: "Saved on this computer", description: r.message });
+    } else if (r.ok) {
       setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
       toast({ title: "Saved as draft", description: api.mode === "shared" ? "Everyone with access can see it on any computer." : "Saved in this browser only." });
     } else {
@@ -472,12 +493,25 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
               <Input id="ba-date" type="date" min={todayISO()} value={blog.date ?? ""} onChange={(e) => set({ date: e.target.value })} className="max-w-xs" />
               <p className="text-xs text-muted-foreground">It is only a note for now. Nothing is scheduled on the website.</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={markReady}>Mark as ready</Button>
-              <Button type="button" variant="outline" onClick={() => setStep("check")}>Back: Check</Button>
-              {blog.status === "Ready" && (
-                <Button type="button" variant="ghost" onClick={() => api.updateBlog(blog.id, { status: "Draft" })}>Move back to draft</Button>
+            <div className="space-y-2">
+              {(blog.status === "Ready" || blog.status === "Approved") && (
+                <div className="space-y-1">
+                  <Label htmlFor="ba-puburl">Address of the published blog (optional)</Label>
+                  <Input id="ba-puburl" value={pubUrl} onChange={(e) => setPubUrl(e.target.value)} placeholder="https://" className="max-w-md" />
+                  <p className="text-xs text-muted-foreground">Only a note for the team. Pressing the button below sends nothing to the website.</p>
+                </div>
               )}
+              <div className="flex flex-wrap gap-2">
+                {blog.status === "Draft" && (
+                  <Button type="button" onClick={markReady}>{needApproval ? "Send for approval" : "Mark as ready"}</Button>
+                )}
+                {blog.status === "In Review" && <Button type="button" onClick={approve}>Approve</Button>}
+                {(blog.status === "Ready" || blog.status === "Approved") && <Button type="button" onClick={markPublished}>Mark as published</Button>}
+                <Button type="button" variant="outline" onClick={() => setStep("check")}>Back: Check</Button>
+                {blog.status !== "Draft" && (
+                  <Button type="button" variant="ghost" onClick={() => api.updateBlog(blog.id, { status: "Draft", approvedAt: undefined, publishedAt: undefined })}>Move back to draft</Button>
+                )}
+              </div>
             </div>
           </CardContent>
         </Card>

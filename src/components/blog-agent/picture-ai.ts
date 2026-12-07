@@ -36,33 +36,21 @@ export function toJpegBlob(source: string | Blob, maxSide = 1400, quality = 0.84
   });
 }
 
-const blobToDataUrl = (b: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(new Error("The picture could not be read."));
-    r.readAsDataURL(b);
-  });
-
 /**
- * Saves a picture in the Blog Agent storage and returns its public address. If storage is not
- * set up yet (or the person has no permission), the picture is kept inside the blog instead,
- * so nothing is lost.
+ * Saves a picture in the shared cloud storage and returns its public address.
+ * There is no quiet fallback: a picture kept only inside the browser or the blog would not
+ * reach other computers, so if it cannot be stored the person is told and can try again.
  */
-export async function saveBlogPicture(source: string | Blob): Promise<{ src: string; stored: boolean }> {
+export async function saveBlogPicture(source: string | Blob): Promise<{ src: string; stored: true }> {
   const blob = await toJpegBlob(source);
-  try {
-    const { data: userData } = await supabase.auth.getUser();
-    const uid = userData?.user?.id;
-    if (uid) {
-      const path = `${uid}/${crypto.randomUUID()}.jpg`;
-      const { error } = await supabase.storage.from("blog-agent-media").upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000" });
-      if (!error) return { src: supabase.storage.from("blog-agent-media").getPublicUrl(path).data.publicUrl, stored: true };
-    }
-  } catch {
-    /* fall back to keeping the picture inside the blog */
-  }
-  // Kept inside the blog: make it smaller still so the blog stays light.
-  const small = await toJpegBlob(blob, 1000, 0.75);
-  return { src: await blobToDataUrl(small), stored: false };
+  const { data: userData, error: userError } = await supabase.auth.getUser();
+  const uid = userData?.user?.id;
+  if (userError || !uid) throw new Error("You are not signed in, so the picture could not be stored. Sign in again and retry.");
+  const path = `${uid}/${crypto.randomUUID()}.jpg`;
+  const { error } = await supabase.storage.from("blog-agent-media").upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000" });
+  if (error) throw new Error(`The picture could not be stored in the shared storage (${error.message}). Please check the connection and try again.`);
+  return { src: supabase.storage.from("blog-agent-media").getPublicUrl(path).data.publicUrl, stored: true };
 }
+
+/** True for a picture kept inside the blog itself (an old browser-only copy). */
+export const isInlinePicture = (src?: string) => !!src && src.startsWith("data:image");
