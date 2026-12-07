@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { checkSlot, doctorHours, formatMinutes, freeSlotMinutes, istParts, nextFreeMinutes } from "../../supabase/functions/_shared/booking-rules";
+import { checkSlot, doctorHours, formatMinutes, freeSlotMinutes, istParts, nextFreeMinutes, offerByPart, partOfDay } from "../../supabase/functions/_shared/booking-rules";
 
 const at = (ymd: string, hhmm: string) => new Date(`${ymd}T${hhmm}:00+05:30`);
 // Thursday 3 Dec 2026, 3:07 PM at the clinic
@@ -91,7 +91,7 @@ describe("the bot uses the booking rules", () => {
   it("offers a free-slot lookup and tells the bot how to handle partial requests", () => {
     expect(src).toContain('name: "find_free_slots"');
     expect(src).toContain("BOOKING AN APPOINTMENT");
-    expect(src).toContain("free_times_with_this_doctor");
+    expect(src).toContain("offerByPart(res.code, r.free");
   });
 });
 
@@ -133,7 +133,7 @@ describe("the three booking doctors", () => {
   it("shows every free time, not just the first few", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     expect(src).toContain("free_times: free.map(formatMinutes)");
-    expect(src).toContain("show ALL the times in free_times_with_this_doctor, one time per line");
+    expect(src).toContain("show ONLY the times in free_times_in_requested_part");
   });
 });
 
@@ -161,5 +161,30 @@ describe("clean WhatsApp bold", () => {
     expect(c("one stray * star here")).toBe("one stray  star here");
     expect(c("***triple***")).toBe("*triple*");
     expect(c("no stars here")).toBe("no stars here");
+  });
+});
+
+describe("free times are offered by part of the day", () => {
+  const free = [10 * 60, 10 * 60 + 30, 11 * 60, 13 * 60, 15 * 60 + 45, 17 * 60, 18 * 60 + 15];
+  it("splits the day into morning, afternoon and evening", () => {
+    expect(partOfDay(11 * 60 + 45)).toBe("Morning");
+    expect(partOfDay(12 * 60)).toBe("Afternoon");
+    expect(partOfDay(16 * 60 + 59)).toBe("Afternoon");
+    expect(partOfDay(17 * 60)).toBe("Evening");
+  });
+  it("shows only the asked-for part and names the other parts that have room", () => {
+    const r = offerByPart("taken", free, 10 * 60 + 15);
+    expect(r.requested_part).toBe("Morning");
+    expect(r.free_times_in_requested_part).toEqual(["10:00 AM", "10:30 AM", "11:00 AM"]);
+    expect(r.other_parts_with_free_slots).toEqual(["Afternoon", "Evening"]);
+  });
+  it("omits a part with no free slots", () => {
+    const r = offerByPart("taken", [10 * 60, 11 * 60], 14 * 60);
+    expect(r.free_times_in_requested_part).toEqual([]);
+    expect(r.other_parts_with_free_slots).toEqual(["Morning"]);
+  });
+  it("lists nothing when the day is closed or the time is outside opening hours", () => {
+    expect(offerByPart("window", free, 9 * 60).free_times_in_requested_part).toEqual([]);
+    expect(offerByPart("closed", free, 11 * 60).other_parts_with_free_slots).toEqual([]);
   });
 });

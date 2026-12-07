@@ -109,3 +109,18 @@ export function nextFreeMinutes(free: number[], afterMinute: number, count = 2):
   if (later.length === count) return later;
   return [...free].sort((a, b) => Math.abs(a - afterMinute) - Math.abs(b - afterMinute) || a - b).slice(0, count).sort((a, b) => a - b);
 }
+
+/** Morning is before 12:00, afternoon 12:00 to 4:59 PM, evening from 5:00 PM. */
+export const partOfDay = (m: number): "Morning" | "Afternoon" | "Evening" => m < 12 * 60 ? "Morning" : m < 17 * 60 ? "Afternoon" : "Evening";
+
+/**
+ * After a refusal: show the free times only in the part of the day the patient asked for, and
+ * only name the other parts that still have room, so the bot can say "we also have slots in the afternoon".
+ */
+export function offerByPart(code: string | undefined, free: number[], requestedMinute: number) {
+  if (code === "closed" || code === "window" || code === "grid") return { requested_part: null, free_times_in_requested_part: [] as string[], other_parts_with_free_slots: [] as string[] };
+  const part = partOfDay(requestedMinute);
+  const same = free.filter((m) => partOfDay(m) === part).map(formatMinutes);
+  const others = (["Morning", "Afternoon", "Evening"] as const).filter((x) => x !== part && free.some((m) => partOfDay(m) === x));
+  return { requested_part: part, free_times_in_requested_part: same, other_parts_with_free_slots: others as string[] };
+}

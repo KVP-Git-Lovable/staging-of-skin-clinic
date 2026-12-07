@@ -5,7 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES, statusForPatient, whyNotChangeable } from "../_shared/appointment-status.ts";
-import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
+import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, offerByPart, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
@@ -136,7 +136,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const res = checkSlot({ start: startDate, doctorName: r.name, busy, now: new Date() });
       if (res.ok) return JSON.stringify({ available: true, doctor_name: r.name, date, time });
       const out: any = { available: false, reason: res.message, reason_code: res.code, doctor_name: r.name };
-      out.free_times_with_this_doctor = timesToOffer(res.code, r.free);
+      Object.assign(out, offerByPart(res.code, r.free, istParts(startDate).minutes));
       if (res.code === "doctor_hours") {
         const others: string[] = [];
         for (const d of await bookableDoctors(sb)) {
@@ -157,7 +157,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const r = await slotsFor(sb, doctor_id, date);
       if (!r) return JSON.stringify({ success: false, error: "Doctor not found." });
       const res = checkSlot({ start: startDate, doctorName: r.name, busy: await busyFor(sb, doctor_id, date), now: new Date() });
-      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, free_times_with_this_doctor: timesToOffer(res.code, r.free) });
+      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, ...offerByPart(res.code, r.free, istParts(startDate).minutes) });
       const endDate = new Date(startDate.getTime() + SLOT_MINUTES * 60000);
       const { data: appt, error } = await sb.from("appointments").insert({ patient_id: patientId, patient_name: patientName, staff_id: doctor_id, service, reason_for_consultation: (concern || "").trim() || null, start_time: startDate.toISOString(), end_time: endDate.toISOString(), status: BOT_BOOKED_STATUS, source: BOT_SOURCE }).select("id, start_time").single();
       if (error) return JSON.stringify({ success: false, error: error.message });
@@ -254,7 +254,7 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const r = await slotsFor(sb, doctorId, new_date, appointment_id);
       if (!r) return JSON.stringify({ success: false, error: "Doctor not found." });
       const res = checkSlot({ start: newStart, doctorName: r.name, busy: await busyFor(sb, doctorId, new_date, appointment_id), now: new Date() });
-      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, free_times_with_this_doctor: timesToOffer(res.code, r.free) });
+      if (!res.ok) return JSON.stringify({ success: false, error: res.message, reason_code: res.code, ...offerByPart(res.code, r.free, istParts(newStart).minutes) });
       const newEnd = new Date(newStart.getTime() + SLOT_MINUTES * 60000);
       const changes: any = { start_time: newStart.toISOString(), end_time: newEnd.toISOString(), status: BOT_BOOKED_STATUS };
       const { error } = await sb.from("appointments").update(changes).eq("id", appointment_id);
@@ -701,8 +701,8 @@ BOOKING AN APPOINTMENT
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
 - ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What time would you like?" Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
 - If they give a time and it is free, go ahead and book it (after the concern and confirmation below).
-- If they ask what times are free, call find_free_slots and show them one per line.
-- If the time is not available (already booked, the doctor is off, in the past, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." Then show ALL the times in free_times_with_this_doctor, one time per line, and ask which one they would like. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
+- If they ask what times are free, call find_free_slots. If they have not said a part of the day, ask "Morning, afternoon or evening?" first (morning is before 12:00 PM, afternoon 12:00 PM to 4:59 PM, evening 5:00 PM onwards), then show that part one time per line.
+- If the time is not available (already booked, the doctor is off, in the past, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." Then show ONLY the times in free_times_in_requested_part (the morning, afternoon or evening they asked for), one time per line, with the part named, for example "Here are the other *Morning* times with Dr. Ashwini:". If other_parts_with_free_slots is not empty, add one short line such as "We also have slots in the *Afternoon* and *Evening*. Would you like to see them?" and show those times only if they say yes (call find_free_slots with part_of_day). If free_times_in_requested_part is empty, say there is nothing left in the <part> and offer the other parts that have room. Morning is before 12:00 PM, afternoon is 12:00 PM to 4:59 PM, evening is 5:00 PM onwards. Then ask which one they would like. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
 - If the time is outside our hours (for example 9:00 AM), do not list times. Say we are open from 10:00 AM to 7:15 PM and ask what time within those hours suits them.
 - Before booking, if you do not know the main concern, ask for it: "What is the main concern you would like to see the doctor about?" (for example Acne, Hair fall, Pigmentation, Skin allergy / rash, or their own words; they may skip it). Pass what they say as concern. Do not diagnose.
 - Then confirm using EXACTLY this layout, one detail per line, with a blank line before the question (do not write it as a sentence, and do not mention the service):
@@ -713,7 +713,7 @@ Time: *11:00 AM*
 Concern: *Acne*
 
 Shall I book it?
-Leave the Concern line out if they skipped it. Only after a yes, call book_appointment. If it says the time is no longer available, apologise and show the free times it returns, one per line.
+Leave the Concern line out if they skipped it. Only after a yes, call book_appointment. If it says the time is no longer available, apologise and show the free times it returns for the same part of the day, one per line, and mention the other parts that have room.
 - Do not mention how long the appointment is.
 - Make the key details bold so they are easy to see: the doctor, the date, the time and the concern when you confirm or show them, and the key word in the question you ask, for example "Which *day* would you like?" or "Which *doctor* would you like to see?". WhatsApp bold is ONE asterisk directly before and ONE directly after the words, with no space inside: *Friday, 4 December*. Never use two asterisks, never put a space inside, never start a line with an asterisk, and never bold anything else.
 - After book_appointment succeeds, the request is only SAVED. The clinic team checks it and then confirms it on WhatsApp themselves. Reply with ONE short message and nothing else, for example: "Thank you, <first name>. Please wait, I will check with the clinic and get back to you." Do not say it is reserved, booked or confirmed, and do not repeat the details.
@@ -723,7 +723,7 @@ CHANGING OR CANCELLING AN APPOINTMENT
 - Only the DATE and TIME can be changed here, never the doctor or anything else. If they ask to change the doctor or something else, say that is done by the clinic team and give the phone numbers.
 - Start by asking when they would like to move it: "When would you like to move it to? Please tell me the *date* and *time*." They reply with a date and time. If they give only one of the two, ask for the other.
 - Check the new time with the tools (check_doctor_availability for the appointment's own doctor). If it is free, go on to confirm.
-- If that time is already taken, say "Sorry, that time is already booked with Dr. <name>." Then show ALL the times in free_times_with_this_doctor, one time per line, and ask which one they want. For other reasons (the doctor is off, a time in the past, a Sunday) say "Sorry, Dr. <name> is not available at <time>." and list the free times the same way. If the time is outside our hours, say we are open from 10:00 AM to 7:15 PM and ask for another time.
+- If that time is already taken, say "Sorry, that time is already booked with Dr. <name>." Then show ONLY the times in free_times_in_requested_part (the morning, afternoon or evening they asked for), one time per line, with the part named, for example "Here are the other *Morning* times with Dr. Ashwini:". If other_parts_with_free_slots is not empty, add one short line such as "We also have slots in the *Afternoon* and *Evening*. Would you like to see them?" and show those times only if they say yes (call find_free_slots with part_of_day). If free_times_in_requested_part is empty, say there is nothing left in the <part> and offer the other parts that have room. Morning is before 12:00 PM, afternoon is 12:00 PM to 4:59 PM, evening is 5:00 PM onwards. Then ask which one they would like. For other reasons (the doctor is off, a time in the past, a Sunday) say "Sorry, Dr. <name> is not available at <time>." and list the free times the same way (by part of the day). If the time is outside our hours, say we are open from 10:00 AM to 7:15 PM and ask for another time.
 - Confirm using EXACTLY this layout, one detail per line, with a blank line before the question:
 Please confirm the change:
 Doctor: *Dr. Vindya Pai*
