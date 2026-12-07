@@ -7,6 +7,7 @@ import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/pr
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES, statusForPatient, whyNotChangeable } from "../_shared/appointment-status.ts";
 import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, offerByPart, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
+import { last10, validateSignup } from "../_shared/patient-signup.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
@@ -93,6 +94,110 @@ async function busyFor(sb: any, doctorId: string, ymd: string, excludeId?: strin
 async function bookableDoctors(sb: any) {
   const { data } = await sb.from("staff").select("id, first_name, last_name, role").eq("is_active", true).neq("role", "Admin").order("first_name");
   return (data || []).filter((d: any) => bookingDoctorName(d.first_name, d.last_name));
+}
+
+// ---------- New patient sign-up (a number the clinic does not know) ----------
+const SIGNUP_SOURCE = "WhatsApp Bot";
+const registerTool = [{ type: "function", function: { name: "register_patient", description: "Create the patient profile. Call it ONLY after the patient has seen all five details and said yes.", parameters: { type: "object", properties: { full_name: { type: "string", description: "first and last name" }, phone: { type: "string", description: "10 digit phone number" }, email: { type: "string" }, gender: { type: "string", description: "Male, Female or Other" }, age: { type: "integer" } }, required: ["full_name", "phone", "email", "gender", "age"] } } }];
+
+/** Checks every answer, refuses duplicates, then creates the profile. Returns what the AI should hear. */
+async function registerPatient(sb: any, waPhone: string, args: any): Promise<{ result: string; created?: { id: string; first_name: string } }> {
+  const v = validateSignup(args || {});
+  if (!v.ok) return { result: JSON.stringify({ success: false, error: v.error }) };
+  const waLast10 = last10(waPhone);
+  const numbers = Array.from(new Set([waLast10, v.typedLast10].filter(Boolean)));
+  const { data: samePhone } = await sb.from("patients").select("id").in("phone_last10", numbers).limit(1);
+  const { data: sameEmail } = await sb.from("patients").select("id").ilike("email", v.email).limit(1);
+  if ((samePhone && samePhone.length) || (sameEmail && sameEmail.length)) {
+    // Never say whose profile it is.
+    return { result: JSON.stringify({ success: false, duplicate: true, error: `A profile with this phone number or email already exists, so I cannot create another one. Ask them to call the clinic on ${CLINIC_PHONES_TEXT} so the team can link this WhatsApp number to their profile. Do not say whose profile it is.` }) };
+  }
+  const row: any = {
+    first_name: v.firstName, last_name: v.lastName, phone: waPhone, email: v.email, gender: v.gender,
+    date_of_birth: v.dateOfBirth, source: SIGNUP_SOURCE, registered_at: new Date().toISOString(),
+    notes: `Registered on WhatsApp. Age given: ${v.age} (date of birth is approximate: 1 January of the birth year).`,
+  };
+  if (v.typedLast10 !== waLast10) row.alternate_phone = v.typedLast10;
+  const { data, error } = await sb.from("patients").insert(row).select("id, first_name").single();
+  if (error || !data) {
+    console.error("[whatsapp-webhook] patient sign-up failed:", error?.message);
+    return { result: JSON.stringify({ success: false, error: "The profile could not be created right now. Say sorry and ask them to try again in a minute or call the clinic." }) };
+  }
+  return { result: JSON.stringify({ success: true }), created: { id: data.id, first_name: data.first_name } };
+}
+
+/**
+ * The chat with a number we do not know: collect the five details, confirm, create the profile.
+ * Booking and everything else wait until the profile exists.
+ */
+async function runRegistrationChat(sb: any, waPhone: string, userBody: string, history: any[]): Promise<{ text: string; created?: { id: string; first_name: string } }> {
+  const key = Deno.env.get("LOVABLE_API_KEY");
+  if (!key) return { text: unregisteredNumberReply() };
+  const today = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const shown = waPhone.replace(/^\+?91/, "+91 ");
+  const system = `You are the WhatsApp assistant of The Skin Clinic, a dermatology clinic in Mangalore. Today is ${today}. This WhatsApp number (${waPhone}) is NOT registered, so you must create a patient profile before anything else. Nobody can book, view appointments, or get invoices or prescriptions until the profile exists.
+
+CREATING THE PROFILE
+- Collect exactly these five details, in this order, ONE short question at a time (skip any the patient has already given, in any message, and never ask twice):
+  1. Full name (first name and last name)
+  2. Phone number: ask "What is your *phone number*? Is it this WhatsApp number, ${shown}? Reply *Yes* or type a different number." If they say yes, use ${waPhone}.
+  3. Email id (required)
+  4. Gender: ask "What is your *gender*?" and list 1. Male 2. Female 3. Other (a reply of 1, 2 or 3 means that option)
+  5. Age (a whole number)
+- If the patient wrote "hi" or asked to book, start with: "Hello! 👋 Welcome to The Skin Clinic, Mangalore. I couldn't find this number in our records, so let's create your profile first. It takes a minute." and then ask for the full name.
+- When you have all five, show them using EXACTLY this layout, one detail per line, a blank line, then the question:
+Please check your details:
+Name: *<name>*
+Phone: *<phone>*
+Email: *<email>*
+Gender: *<gender>*
+Age: *<age>*
+
+Shall I create your profile?
+- Only after a clear yes call register_patient with the details. If they want to change something, change it and show the details again.
+- If register_patient returns an error, tell the patient in one or two plain sentences and fix it (for example ask for the email again). If it says a profile already exists, say that and give the clinic phone numbers; do not try again.
+- If they say "cancel", "stop" or "no thanks", say that nothing was created and they can message again any time.
+- You may answer questions about the clinic's address, timings and contact details from the CLINIC INFORMATION below. For anything else (booking, appointments, invoices, prescriptions) say the profile is needed first and ask the next missing detail.
+- Keep every message short. Bold only with single asterisks around the key words, for example *full name*, with no space inside. Never use two asterisks.
+
+${clinicInfoPrompt()}
+
+${medicalRules(CLINIC_PHONES_TEXT)}
+
+${internalRules(CLINIC_PHONES_TEXT)}`;
+
+  const messages: any[] = [{ role: "system", content: system }, ...history, { role: "user", content: userBody }];
+  let created: { id: string; first_name: string } | undefined;
+  for (let round = 1; round <= 4; round++) {
+    const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "google/gemini-3-flash-preview", messages, tools: round === 4 ? undefined : registerTool, stream: false }),
+    });
+    if (!resp.ok) { console.error("[whatsapp-webhook] sign-up AI error:", resp.status); return { text: unregisteredNumberReply() }; }
+    const msg = (await resp.json()).choices?.[0]?.message;
+    if (!msg) return { text: unregisteredNumberReply() };
+    if (msg.tool_calls?.length) {
+      messages.push(msg);
+      for (const tc of msg.tool_calls) {
+        let a: any = {};
+        try { a = JSON.parse(tc.function.arguments || "{}"); } catch { /* empty */ }
+        const r = tc.function.name === "register_patient" && !created ? await registerPatient(sb, waPhone, a) : { result: JSON.stringify({ success: false, error: "Not available." }) };
+        if (r.created) created = r.created;
+        messages.push({ role: "tool", tool_call_id: tc.id, content: r.result });
+      }
+      if (created) break;
+      continue;
+    }
+    const text = cleanWhatsAppText((msg.content || "").trim());
+    if (text) return { text };
+    messages.push({ role: "system", content: "Reply to the patient's last message now." });
+  }
+  if (created) {
+    const doctors = (await bookableDoctors(sb)).map((d: any, i: number) => `${i + 1}. *${doctorLabel(d)}*`).join("\n");
+    return { created, text: `Your profile is created, ${created.first_name}. ✅\nNow let's book your appointment. Which *doctor* would you like to see?\n\n${doctors}` };
+  }
+  return { text: unregisteredNumberReply() };
 }
 
 /** Next free times for a doctor on a day, or null if the doctor does not exist. */
@@ -535,12 +640,18 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     }
 
     if (!patient) {
-      const replyText = unregisteredNumberReply();
+      // A number the clinic does not know: create the profile first (name, phone, email, gender, age).
+      const signupHistory = (historyRes?.data || [])
+        .filter((m: any) => !(messageSid && m.message_sid === messageSid))
+        .slice().reverse()
+        .map((m: any) => ({ role: m.role, content: m.content }));
+      const reg = await runRegistrationChat(sb, phone, userBody, signupHistory);
       const ts = performance.now();
-      const sid = await sendWhatsAppReply(phone, replyText);
+      const sid = await sendWhatsAppReply(phone, reg.text);
       log("twilio_send", `extra_ms=${(performance.now() - ts).toFixed(0)}`);
-      await sb.from("whatsapp_conversations").insert({ phone, direction: "outbound", role: "assistant", content: replyText, message_sid: sid });
-      log("done_unknown_patient");
+      await sb.from("whatsapp_conversations").insert({ patient_id: reg.created?.id ?? null, phone, direction: "outbound", role: "assistant", content: reg.text, message_sid: sid });
+      if (reg.created) await sb.from("whatsapp_conversations").update({ patient_id: reg.created.id }).eq("phone", phone).is("patient_id", null);
+      log(reg.created ? "done_signup_created" : "done_signup_chat");
       return;
     }
 

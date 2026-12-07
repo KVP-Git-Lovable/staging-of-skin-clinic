@@ -102,9 +102,10 @@ describe("a number that is not registered", () => {
     expect(r).toContain("https://wa.me/919620123030");
     expect(r).toContain("theskinclinic30@gmail.com");
   });
-  it("is what the webhook sends when no patient is found", () => {
+  it("is only the fallback now: an unknown number is taken through sign-up, and gets this text if the AI is unavailable", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
-    expect(src).toContain("const replyText = unregisteredNumberReply();");
+    expect(src).toContain("runRegistrationChat(sb, phone, userBody, signupHistory)");
+    expect(src).toContain("return { text: unregisteredNumberReply() }");
   });
 });
 
