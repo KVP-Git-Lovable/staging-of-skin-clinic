@@ -205,3 +205,11 @@ describe("doctor given by name", () => {
     expect(src).toContain('["find_free_slots", "check_doctor_availability", "book_appointment"]');
   });
 });
+
+describe("details given together", () => {
+  it("tells the bot to read the whole chat and combine the pieces", () => {
+    const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+    expect(src).toContain("READ THE WHOLE CHAT");
+    expect(src).toContain("Vindya 5.30pm");
+  });
+});
