@@ -427,7 +427,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       }),
       findPatientByPhone(sb, phone),
       sb.from("whatsapp_conversations")
-        .select("role, content, created_at")
+        .select("role, content, created_at, message_sid")
         .eq("phone", phone)
         .in("role", ["user", "assistant"])
         .order("created_at", { ascending: false })
@@ -643,6 +643,8 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     // On a shared number only what was said since this patient was verified is shown to the AI,
     // so one family member's earlier chat is never read out to another.
     const historyMessages = (historyRes?.data || [])
+      // The message being answered is added again below; it may already be in the history (saved in parallel).
+      .filter((m: any) => !(messageSid && m.message_sid === messageSid))
       .filter((m: any) => !historySince || (m.created_at && m.created_at >= historySince))
       .slice()
       .reverse()
@@ -653,19 +655,19 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     try {
       const { data: upcoming } = await sb
         .from("appointments")
-        .select("id, service, start_time, status")
+        .select("id, service, start_time, status, staff:staff!appointments_staff_id_fkey(first_name, last_name)")
         .eq("patient_id", patientId)
         .gte("start_time", new Date().toISOString())
         .neq("status", "Cancelled")
         .order("start_time", { ascending: true })
-        .limit(5);
+        .limit(10);
       const upcomingRows: any[] = (upcoming as any[] | null) ?? [];
       if (upcomingRows.length > 0) {
         upcomingContext = upcomingRows
           .map((a: any) => {
             const d = new Date(a.start_time);
             const when = d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: true });
-            return `- ${when} — ${a.service || "Consultation"} (status: ${statusForPatient(a.status)}, id: ${a.id})`;
+            return `- ${when} — ${a.staff ? doctorLabel(a.staff) : "doctor not assigned"} — ${a.service || "Consultation"} (status: ${statusForPatient(a.status)}, id: ${a.id})`;
           })
           .join("\n");
       }

@@ -79,3 +79,14 @@ describe("past visits", () => {
     expect(src).toContain("last 5 past visits");
   });
 });
+
+describe("chat history sent to the AI", () => {
+  const webhook = require("node:fs").readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+  it("never repeats the message being answered", () => {
+    expect(webhook).toContain("m.message_sid === messageSid");
+  });
+  it("gives the AI the doctor and up to 10 upcoming appointments", () => {
+    expect(webhook).toContain("doctorLabel(a.staff)");
+    expect(webhook).toMatch(/\.limit\(10\);\s*const upcomingRows/);
+  });
+});
