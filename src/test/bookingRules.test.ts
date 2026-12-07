@@ -188,3 +188,10 @@ describe("free times are offered by part of the day", () => {
     expect(offerByPart("closed", free, 11 * 60).other_parts_with_free_slots).toEqual([]);
   });
 });
+
+describe("a part-of-day answer", () => {
+  it("makes the bot show the free times, and an empty AI reply is retried instead of sent vaguely", () => {
+    expect(src).toContain("IMMEDIATELY call find_free_slots");
+    expect(src).toContain("retriedEmpty");
+  });
+});

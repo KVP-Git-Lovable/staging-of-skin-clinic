@@ -699,8 +699,9 @@ BOOKING AN APPOINTMENT
 - From the patient's message, pick out the day, the time, the doctor and the main concern. Ask ONLY for what is missing, one short question at a time. Work out dates from today's date (for example "4th Dec", "tomorrow", "Monday") and send them to the tools as YYYY-MM-DD and HH:MM (24 hour). "afternoon 3" or a bare "3" means 3 PM; "morning 10" means 10 AM.
 - Call list_doctors to get doctor ids. The clinic has exactly these doctors: Dr. Vindya Pai, Dr. Punya and Dr. Ashwini. Use the names list_doctors returns, never invent a doctor, and NEVER offer an "any doctor" option.
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
-- ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What time would you like?" Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
+- ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What *time* would you like?" (they may also answer morning, afternoon or evening). Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
 - If they give a time and it is free, go ahead and book it (after the concern and confirmation below).
+- If the patient answers with a part of the day ("morning", "afternoon", "evening", "forenoon", "after lunch", "evening time"), that is a request to see the free times: IMMEDIATELY call find_free_slots with the doctor and date you already have and part_of_day set to what they said, then show ALL the free times in that part, one per line, and ask which one they want. Never answer such a message with a general "how can I help" reply. If they give an exact time instead, use that and carry on as normal.
 - If they ask what times are free, call find_free_slots. If they have not said a part of the day, ask "Morning, afternoon or evening?" first (morning is before 12:00 PM, afternoon 12:00 PM to 4:59 PM, evening 5:00 PM onwards), then show that part one time per line.
 - If the time is not available (already booked, the doctor is off, in the past, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." Then show ONLY the times in free_times_in_requested_part (the morning, afternoon or evening they asked for), one time per line, with the part named, for example "Here are the other *Morning* times with Dr. Ashwini:". If other_parts_with_free_slots is not empty, add one short line such as "We also have slots in the *Afternoon* and *Evening*. Would you like to see them?" and show those times only if they say yes (call find_free_slots with part_of_day). If free_times_in_requested_part is empty, say there is nothing left in the <part> and offer the other parts that have room. Morning is before 12:00 PM, afternoon is 12:00 PM to 4:59 PM, evening is 5:00 PM onwards. Then ask which one they would like. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
 - If the time is outside our hours (for example 9:00 AM), do not list times. Say we are open from 10:00 AM to 7:15 PM and ask what time within those hours suits them.
@@ -782,6 +783,7 @@ GUIDELINES:
     const MAX_TOOL_ROUNDS = 4;
     let round = 0;
     let assistantText = "";
+    let retriedEmpty = false;
 
     while (round < MAX_TOOL_ROUNDS) {
       round++;
@@ -837,7 +839,14 @@ GUIDELINES:
         continue;
       }
 
-      assistantText = (assistantMessage.content || "").trim() || "I'm here to help. What would you like to do?";
+      assistantText = (assistantMessage.content || "").trim();
+      if (!assistantText && !retriedEmpty && !isLastRound) {
+        // The AI sometimes returns nothing at all. Ask it once more instead of sending a vague reply.
+        retriedEmpty = true;
+        aiMessages.push({ role: "system", content: "Reply to the patient's last message now. If they chose a part of the day (morning, afternoon or evening), call find_free_slots for the doctor and date you already have and show the times." });
+        continue;
+      }
+      if (!assistantText) assistantText = "I'm here to help. What would you like to do?";
       break;
     }
 
