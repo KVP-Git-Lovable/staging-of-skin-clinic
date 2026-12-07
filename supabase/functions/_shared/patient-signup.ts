@@ -68,7 +68,7 @@ export function validateSignup(input: SignupInput, now: Date = new Date(), india
   if (!gender) return { ok: false, error: "Gender must be Male, Female or Other. Ask again." };
 
   const dob = parseSignupDob(input.date_of_birth, now, indiaYear);
-  if (!dob.ok) return dob;
+  if ("error" in dob) return { ok: false, error: dob.error };
 
   const typed = last10(input.phone);
   if (!/^[6-9]\d{9}$/.test(typed)) {
