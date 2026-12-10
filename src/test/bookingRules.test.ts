@@ -100,7 +100,9 @@ describe("waiting for the clinic to confirm", () => {
   const body = (name: string) => { const i = src.indexOf(`case "${name}": {`); return src.slice(i, src.indexOf("\n    }\n", i)); };
   it("does not send a confirmation template itself - the clinic confirms first", () => {
     expect(src).not.toContain("sendConfirmationTemplate");
-    expect(src).not.toContain("ContentSid");
+    // The only templates the bot sends are the day pickers, from sendInteractive (a single ContentSid use).
+    expect(src.split("ContentSid: contentSid").length - 1).toBe(1);
+    expect(body("book_appointment")).not.toContain("sendInteractive");
     expect(body("book_appointment")).not.toContain("sendAndLogConfirmation");
     expect(body("reschedule_appointment")).not.toContain("sendAndLogConfirmation");
   });

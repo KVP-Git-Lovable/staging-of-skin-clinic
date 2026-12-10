@@ -7,6 +7,10 @@ import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/pr
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES, statusForPatient, whyNotChangeable } from "../_shared/appointment-status.ts";
 import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts, offerByPart, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
+import {
+  addDays, dateId, dayButtonsContent, daysInBlock, dayLabel, DAY_LIST_QUESTION, DAY_QUESTION, listContent, listVariables,
+  longDayLabel, parseDayChoiceId, pickableDay, rangeLabel, weekBlocks, weekId, WEEK_QUESTION, type ContentDef,
+} from "../_shared/day-picker.ts";
 import { last10, validateSignup } from "../_shared/patient-signup.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
@@ -30,6 +34,7 @@ const twimlResponse = () =>
 // ---------- Tools ----------
 // The clinic does not take orders on WhatsApp, so the shop/order tools are not offered to the AI.
 const tools = [
+  { type: "function", function: { name: "ask_which_day", description: "Show the patient the day buttons (Today, Tomorrow, Pick another day). Call this when the doctor is known (or being chosen) but the DAY is not yet known. It sends the question itself, so do NOT write any other text after calling it. If it returns sent:false, ask 'Which *day* would you like?' in text instead.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_doctors", description: "List all available doctors/practitioners.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "find_free_slots", description: "List the free appointment times on one day. doctor_id may be 'any' to check every doctor. part_of_day (optional): morning, afternoon or evening. Use this when the patient has not chosen an exact time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, part_of_day: { type: "string", description: "morning, afternoon or evening" } }, required: ["doctor_id", "date"] } } },
   { type: "function", function: { name: "check_doctor_availability", description: "Check whether a doctor can take an appointment at a date/time. Applies every clinic rule (open days, 10:00 AM to 7:15 PM, quarter-hour times, the doctor's hours, no past times, no double booking). If not available it returns the reason and the next free times.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
@@ -57,7 +62,7 @@ async function patientPrescriptionList(sb: any, patientId: string): Promise<{ id
   return visits.filter((v) => withMedicines.has(v.id));
 }
 
-type ToolContext = { phone: string; sendMedia: (url: string, caption: string) => Promise<string | null> };
+type ToolContext = { phone: string; sendMedia: (url: string, caption: string) => Promise<string | null>; askDay: () => Promise<boolean> };
 
 // ---------- Booking rules helpers ----------
 /** Every free time to offer after a refusal. None when the day is closed or the time is outside opening hours (the patient is just told the hours). */
@@ -229,6 +234,10 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
     args = { ...args, doctor_id: id };
   }
   switch (toolName) {
+    case "ask_which_day": {
+      const sent = await ctx.askDay();
+      return JSON.stringify({ sent, note: sent ? "The day buttons were sent. Write nothing more." : "Buttons could not be sent. Ask which day in text." });
+    }
     case "list_doctors": {
       const doctors = await bookableDoctors(sb);
       return JSON.stringify({ doctors: doctors.map((d: any) => ({ id: d.id, name: doctorLabel(d) })) });
@@ -488,6 +497,91 @@ async function findPatientByPhone(sb: any, phone: string): Promise<{ patient: an
   return { patient: null, failed: true };
 }
 
+// ---------- Interactive messages (buttons / lists) via Twilio Content API ----------
+// Templates are created once (by friendly name) and then reused. If anything fails the caller falls back to text.
+const contentSidCache = new Map<string, string>();
+
+async function ensureContentSid(def: ContentDef): Promise<string | null> {
+  const cached = contentSidCache.get(def.friendly_name);
+  if (cached) return cached;
+  const accountSid = Deno.env.get("TWILIO_ACCOUNT_SID");
+  const authToken = Deno.env.get("TWILIO_AUTH_TOKEN");
+  if (!accountSid || !authToken) return null;
+  const headers = { Authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}` };
+  try {
+    const list = await fetch("https://content.twilio.com/v1/Content?PageSize=100", { headers });
+    if (list.ok) {
+      const j = await list.json();
+      const hit = (j.contents || []).find((c: any) => c.friendly_name === def.friendly_name);
+      if (hit?.sid) { contentSidCache.set(def.friendly_name, hit.sid); return hit.sid; }
+    }
+    const created = await fetch("https://content.twilio.com/v1/Content", {
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(def),
+    });
+    const cj = await created.json();
+    if (!created.ok || !cj.sid) { console.error("[whatsapp-webhook] content create failed:", cj); return null; }
+    contentSidCache.set(def.friendly_name, cj.sid);
+    return cj.sid;
+  } catch (e) {
+    console.error("[whatsapp-webhook] ensureContentSid error:", e);
+    return null;
+  }
+}
+
+async function sendInteractive(toPhone: string, def: ContentDef, variables?: Record<string, string>): Promise<string | null> {
+  const accountSid = Deno.env.get("TWILIO_ACCOUNT_SID");
+  const authToken = Deno.env.get("TWILIO_AUTH_TOKEN");
+  const fromNumber = Deno.env.get("TWILIO_WHATSAPP_FROM");
+  if (!accountSid || !authToken || !fromNumber) return null;
+  const contentSid = await ensureContentSid(def);
+  if (!contentSid) return null;
+  const params = new URLSearchParams({
+    To: toPhone.startsWith("whatsapp:") ? toPhone : `whatsapp:${toPhone}`,
+    From: fromNumber.startsWith("whatsapp:") ? fromNumber : `whatsapp:${fromNumber}`,
+    ContentSid: contentSid,
+  });
+  if (variables) params.append("ContentVariables", JSON.stringify(variables));
+  try {
+    const resp = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}`, "Content-Type": "application/x-www-form-urlencoded" },
+      body: params.toString(),
+    });
+    const r = await resp.json();
+    if (!resp.ok) { console.error("[whatsapp-webhook] interactive send failed:", r); return null; }
+    return r.sid || null;
+  } catch (e) {
+    console.error("[whatsapp-webhook] interactive send error:", e);
+    return null;
+  }
+}
+
+const todayIst = () => istParts(new Date()).ymd;
+
+/** Sends one of the three pickers and logs a readable copy. Returns false if it could not be sent. */
+async function sendDayPicker(sb: any, phone: string, patientId: string, kind: "buttons" | "weeks" | { days: { start: string; end: string } }): Promise<boolean> {
+  const today = todayIst();
+  let def: ContentDef, vars: Record<string, string> | undefined, text: string;
+  if (kind === "buttons") {
+    def = dayButtonsContent(); text = `${DAY_QUESTION}\n[Today] [Tomorrow] [Pick another day]`;
+  } else if (kind === "weeks") {
+    const rows = weekBlocks(today).map((b) => ({ title: rangeLabel(b.start, b.end), id: weekId(b) }));
+    def = listContent("weeks", rows.length, WEEK_QUESTION, "Choose week"); vars = listVariables(rows);
+    text = `${WEEK_QUESTION}\n` + rows.map((r) => `- ${r.title}`).join("\n");
+  } else {
+    const days = daysInBlock(kind.days.start, kind.days.end).filter((d) => d >= today);
+    if (!days.length) return false;
+    const rows = days.map((d) => ({ title: dayLabel(d), id: dateId(d) }));
+    def = listContent("days", rows.length, DAY_LIST_QUESTION, "Choose day"); vars = listVariables(rows);
+    text = `${DAY_LIST_QUESTION}\n` + rows.map((r) => `- ${r.title}`).join("\n");
+  }
+  const sid = await sendInteractive(phone, def, vars);
+  await sb.from("whatsapp_conversations").insert(sid
+    ? { patient_id: patientId, phone, direction: "outbound", role: "assistant", content: text, message_sid: sid }
+    : { patient_id: patientId, phone, direction: "outbound", role: "system", content: `[interactive send failed: ${def.friendly_name}]`, message_sid: null });
+  return !!sid;
+}
+
 async function sendWhatsAppReply(toPhone: string, body: string, mediaUrl?: string): Promise<string | null> {
   const accountSid = Deno.env.get("TWILIO_ACCOUNT_SID");
   const authToken = Deno.env.get("TWILIO_AUTH_TOKEN");
@@ -547,8 +641,8 @@ function detectButtonIntent(text: string): "modify" | "cancel" | "confirm" | nul
 const OPT_OUT_RE = /^\s*(stop|unsubscribe|opt[\s-]?out|stop (all )?messages?)\s*[.!]*\s*$/i;
 
 // ---------- Background processor ----------
-async function processMessage(opts: { fromRaw: string; userBody: string; messageSid: string; t0: number; buttonText?: string }) {
-  const { fromRaw, userBody, messageSid, t0, buttonText } = opts;
+async function processMessage(opts: { fromRaw: string; userBody: string; messageSid: string; t0: number; buttonText?: string; buttonId?: string }) {
+  const { fromRaw, userBody, messageSid, t0, buttonText, buttonId } = opts;
   const sidTag = messageSid || "no-sid";
   const log = (stage: string, extra = "") =>
     console.log(`[whatsapp-webhook] sid=${sidTag} stage=${stage} ms=${(performance.now() - t0).toFixed(0)}${extra ? " " + extra : ""}`);
@@ -668,6 +762,29 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     let aiUserBody = userBody;
     if (buttonIntent === "modify") aiUserBody = "I want to change the date and time of my appointment.";
     if (buttonIntent === "cancel") aiUserBody = "I want to cancel my appointment.";
+    // Day picker taps (Today / Tomorrow / Pick another day, then a week, then a day).
+    const dayChoice = parseDayChoiceId(buttonId);
+    if (dayChoice) {
+      const today = todayIst();
+      const textFallback = async (msg: string) => {
+        const sid = await sendWhatsAppReply(phone, msg);
+        await sb.from("whatsapp_conversations").insert({ patient_id: patientId, phone, direction: "outbound", role: "assistant", content: msg, message_sid: sid });
+      };
+      if (dayChoice.kind === "pick") {
+        if (!(await sendDayPicker(sb, phone, patientId, "weeks"))) await textFallback("Please type the date you would like, for example 15 December.");
+        log("done_day_pick"); return;
+      }
+      if (dayChoice.kind === "week") {
+        if (!(await sendDayPicker(sb, phone, patientId, { days: { start: dayChoice.start, end: dayChoice.end } }))) await textFallback("Please type the date you would like, for example 15 December.");
+        log("done_day_week"); return;
+      }
+      if (dayChoice.kind === "today") aiUserBody = `I would like to come today (${longDayLabel(today)}, ${today}).`;
+      else if (dayChoice.kind === "tomorrow") { const t = addDays(today, 1); aiUserBody = `I would like to come tomorrow (${longDayLabel(t)}, ${t}).`; }
+      else if (dayChoice.kind === "date") {
+        if (!pickableDay(dayChoice.ymd, today)) { await textFallback("Sorry, that day cannot be booked (we are closed on Sundays, and bookings open for the next 30 days). Please choose another day."); log("done_day_invalid"); return; }
+        aiUserBody = `I would like to come on ${longDayLabel(dayChoice.ymd)} (${dayChoice.ymd}).`;
+      }
+    }
     if (buttonIntent === "confirm") {
       // The patient agrees to the time the clinic sent: the next upcoming "Bot Reserved" appointment
       // becomes Confirmed. Appointments the clinic already confirmed are left as they are.
@@ -857,6 +974,7 @@ BOOKING AN APPOINTMENT
 - From the patient's message, pick out the day, the time, the doctor and the main concern. Ask ONLY for what is missing, one short question at a time. Work out dates from today's date (for example "4th Dec", "tomorrow", "Monday") and send them to the tools as YYYY-MM-DD and HH:MM (24 hour). "afternoon 3" or a bare "3" means 3 PM; "morning 10" means 10 AM.
 - Call list_doctors to get doctor ids. The clinic has exactly these doctors: Dr. Vindya Pai, Dr. Punya and Dr. Ashwini. Use the names list_doctors returns, never invent a doctor, and NEVER offer an "any doctor" option.
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
+- ASK FOR THE DAY WITH BUTTONS. When you know the doctor (or are about to ask which doctor) and the patient has NOT said which day, first ask for the doctor if needed, then call ask_which_day and write nothing else; it sends the buttons [Today] [Tomorrow] [Pick another day]. The patient's tap arrives as a message like "I would like to come on Friday, 11 December (2026-12-11)": use that date. If they type a date instead, accept it. If ask_which_day returns sent:false, ask "Which *day* would you like?" in text. Bookings are possible from today up to 30 days ahead; beyond that ask them to call the clinic.
 - ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What *time* would you like?" (they may also answer morning, afternoon or evening). Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
 - If they give a time and it is free, go ahead and book it (after the concern and confirmation below).
 - If the patient answers with a part of the day ("morning", "afternoon", "evening", "forenoon", "after lunch", "evening time"), that is a request to see the free times: IMMEDIATELY call find_free_slots with the doctor and date you already have and part_of_day set to what they said, then show ALL the free times in that part, one per line, and ask which one they want. Never answer such a message with a general "how can I help" reply. If you offered to show the other parts of the day and they say yes, call find_free_slots for those parts (the doctor and date are in the chat) and show the times. Pass the doctor's id from list_doctors as doctor_id. If they give an exact time instead, use that and carry on as normal.
@@ -942,6 +1060,7 @@ GUIDELINES:
     let round = 0;
     let assistantText = "";
     let retriedEmpty = false;
+    let dayAsked = false;
 
     while (round < MAX_TOOL_ROUNDS) {
       round++;
@@ -987,13 +1106,15 @@ GUIDELINES:
             let fnArgs: any = {};
             try { fnArgs = JSON.parse(toolCall.function.arguments || "{}"); } catch { /* empty */ }
             console.log(`[whatsapp-webhook] sid=${sidTag} tool=${fnName}`);
-            const toolResult = await executeTool(sb, fnName, fnArgs, patientId, patientName, { phone, sendMedia: (url, caption) => sendWhatsAppReply(phone, caption, url) });
+            const toolResult = await executeTool(sb, fnName, fnArgs, patientId, patientName, { phone, sendMedia: (url, caption) => sendWhatsAppReply(phone, caption, url), askDay: async () => { const ok = await sendDayPicker(sb, phone, patientId, "buttons"); if (ok) dayAsked = true; return ok; } });
             return { tool_call_id: toolCall.id, content: toolResult };
           })
         );
         for (const tr of toolResults) {
           aiMessages.push({ role: "tool", tool_call_id: tr.tool_call_id, content: tr.content });
         }
+        // The day buttons are the whole reply: do not let the AI add more text under them.
+        if (dayAsked) { log("done_day_buttons"); return; }
         continue;
       }
 
@@ -1048,6 +1169,7 @@ Deno.serve(async (req) => {
     const userBody = (payload.Body || "").trim();
     const messageSid = payload.MessageSid || payload.SmsMessageSid || "";
     const buttonText = (payload.ButtonText || payload.ButtonPayload || payload.ListId || payload.ListTitle || "").trim();
+    const buttonId = (payload.ButtonPayload || payload.ListId || "").trim();
 
     console.log(`[whatsapp-webhook] inbound sid=${messageSid} from=${fromRaw} body="${userBody}" button="${buttonText}" parse_ms=${(performance.now() - t0).toFixed(0)}`);
 
@@ -1057,10 +1179,10 @@ Deno.serve(async (req) => {
       // @ts-ignore - EdgeRuntime is provided by Supabase Edge Runtime
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
         // @ts-ignore
-        EdgeRuntime.waitUntil(processMessage({ fromRaw, userBody: effectiveBody, messageSid, t0, buttonText }));
+        EdgeRuntime.waitUntil(processMessage({ fromRaw, userBody: effectiveBody, messageSid, t0, buttonText, buttonId }));
       } else {
         // Fallback: fire-and-forget (best-effort if waitUntil isn't available)
-        processMessage({ fromRaw, userBody: effectiveBody, messageSid, t0, buttonText }).catch((e) =>
+        processMessage({ fromRaw, userBody: effectiveBody, messageSid, t0, buttonText, buttonId }).catch((e) =>
           console.error("[whatsapp-webhook] bg error:", e),
         );
       }
