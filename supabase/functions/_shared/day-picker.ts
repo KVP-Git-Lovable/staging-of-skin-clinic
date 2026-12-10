@@ -2,7 +2,7 @@
  * The "which day?" picker for WhatsApp.
  *
  * WhatsApp has no calendar widget in a normal chat, so the next 30 days are offered as:
- *   1. three buttons:   [Today] [Tomorrow] [Pick another day]
+ *   1. three buttons:   [Today] [Tomorrow] [Specific day]
  *   2. a list of weeks: "10 - 16 Dec", "17 - 23 Dec" ... (7-day blocks from today, up to today + 30)
  *   3. a list of days in the chosen week (Sundays left out, the clinic is closed)
  * Each tap comes back to the webhook as an id such as "day:today", "week:2026-12-17:2026-12-23"
@@ -98,9 +98,12 @@ export function parseDayChoiceId(raw: string | null | undefined): DayChoice | nu
 }
 
 // ---- Twilio Content API definitions (created once, then reused by friendly name) ----
-export const CONTENT_VERSION = "v1";
+export const CONTENT_VERSION = "v2";
 
 export interface ContentDef { friendly_name: string; language: "en"; variables?: Record<string, string>; types: Record<string, unknown> }
+
+/** Sent when the patient taps "Specific day". */
+export const TYPE_DATE_QUESTION = "Please type the date you would like in *DD/MM/YYYY* format, for example 15/12/2026.";
 
 export const DAY_QUESTION = "Which *day* would you like?";
 
@@ -111,7 +114,7 @@ export function dayButtonsContent(): ContentDef {
     types: { "twilio/quick-reply": { body: DAY_QUESTION, actions: [
       { title: "Today", id: ID_TODAY },
       { title: "Tomorrow", id: ID_TOMORROW },
-      { title: "Pick another day", id: ID_PICK },
+      { title: "Specific day", id: ID_PICK },
     ] } },
   };
 }

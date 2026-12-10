@@ -79,3 +79,12 @@ describe("webhook wiring", () => {
     expect(src).toContain("if (dayAsked)");
   });
 });
+
+describe("Specific day", () => {
+  it("is a button, and asks for a typed DD/MM/YYYY date instead of opening lists", async () => {
+    const { dayButtonsContent, TYPE_DATE_QUESTION } = await import("../../supabase/functions/_shared/day-picker");
+    const titles = (dayButtonsContent().types["twilio/quick-reply"] as any).actions.map((a: any) => a.title);
+    expect(titles).toEqual(["Today", "Tomorrow", "Specific day"]);
+    expect(TYPE_DATE_QUESTION).toContain("DD/MM/YYYY");
+  });
+});

@@ -9,7 +9,7 @@ import { bookingDoctorName, checkSlot, formatMinutes, freeSlotMinutes, istParts,
 import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
 import {
   addDays, dateId, dayButtonsContent, daysInBlock, dayLabel, DAY_LIST_QUESTION, DAY_QUESTION, listContent, listVariables,
-  longDayLabel, parseDayChoiceId, pickableDay, rangeLabel, weekBlocks, weekId, WEEK_QUESTION, type ContentDef,
+  longDayLabel, parseDayChoiceId, pickableDay, rangeLabel, TYPE_DATE_QUESTION, weekBlocks, weekId, WEEK_QUESTION, type ContentDef,
 } from "../_shared/day-picker.ts";
 import { last10, validateSignup } from "../_shared/patient-signup.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
@@ -34,7 +34,7 @@ const twimlResponse = () =>
 // ---------- Tools ----------
 // The clinic does not take orders on WhatsApp, so the shop/order tools are not offered to the AI.
 const tools = [
-  { type: "function", function: { name: "ask_which_day", description: "Show the patient the day buttons (Today, Tomorrow, Pick another day). Call this when the doctor is known (or being chosen) but the DAY is not yet known. It sends the question itself, so do NOT write any other text after calling it. If it returns sent:false, ask 'Which *day* would you like?' in text instead.", parameters: { type: "object", properties: {}, required: [] } } },
+  { type: "function", function: { name: "ask_which_day", description: "Show the patient the day buttons (Today, Tomorrow, Specific day). Call this when the doctor is known (or being chosen) but the DAY is not yet known. It sends the question itself, so do NOT write any other text after calling it. If it returns sent:false, ask 'Which *day* would you like?' in text instead.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_doctors", description: "List all available doctors/practitioners.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "find_free_slots", description: "List the free appointment times on one day. doctor_id may be 'any' to check every doctor. part_of_day (optional): morning, afternoon or evening. Use this when the patient has not chosen an exact time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, part_of_day: { type: "string", description: "morning, afternoon or evening" } }, required: ["doctor_id", "date"] } } },
   { type: "function", function: { name: "check_doctor_availability", description: "Check whether a doctor can take an appointment at a date/time. Applies every clinic rule (open days, 10:00 AM to 7:15 PM, quarter-hour times, the doctor's hours, no past times, no double booking). If not available it returns the reason and the next free times.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
@@ -563,7 +563,7 @@ async function sendDayPicker(sb: any, phone: string, patientId: string, kind: "b
   const today = todayIst();
   let def: ContentDef, vars: Record<string, string> | undefined, text: string;
   if (kind === "buttons") {
-    def = dayButtonsContent(); text = `${DAY_QUESTION}\n[Today] [Tomorrow] [Pick another day]`;
+    def = dayButtonsContent(); text = `${DAY_QUESTION}\n[Today] [Tomorrow] [Specific day]`;
   } else if (kind === "weeks") {
     const rows = weekBlocks(today).map((b) => ({ title: rangeLabel(b.start, b.end), id: weekId(b) }));
     def = listContent("weeks", rows.length, WEEK_QUESTION, "Choose week"); vars = listVariables(rows);
@@ -762,7 +762,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     let aiUserBody = userBody;
     if (buttonIntent === "modify") aiUserBody = "I want to change the date and time of my appointment.";
     if (buttonIntent === "cancel") aiUserBody = "I want to cancel my appointment.";
-    // Day picker taps (Today / Tomorrow / Pick another day, then a week, then a day).
+    // Day picker taps (Today / Tomorrow / Specific day, then a week, then a day).
     const dayChoice = parseDayChoiceId(buttonId);
     if (dayChoice) {
       const today = todayIst();
@@ -771,7 +771,8 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
         await sb.from("whatsapp_conversations").insert({ patient_id: patientId, phone, direction: "outbound", role: "assistant", content: msg, message_sid: sid });
       };
       if (dayChoice.kind === "pick") {
-        if (!(await sendDayPicker(sb, phone, patientId, "weeks"))) await textFallback("Please type the date you would like, for example 15 December.");
+        // "Specific day": ask the patient to type the date. The next message goes through the normal chat.
+        await textFallback(TYPE_DATE_QUESTION);
         log("done_day_pick"); return;
       }
       if (dayChoice.kind === "week") {
@@ -974,7 +975,7 @@ BOOKING AN APPOINTMENT
 - From the patient's message, pick out the day, the time, the doctor and the main concern. Ask ONLY for what is missing, one short question at a time. Work out dates from today's date (for example "4th Dec", "tomorrow", "Monday") and send them to the tools as YYYY-MM-DD and HH:MM (24 hour). "afternoon 3" or a bare "3" means 3 PM; "morning 10" means 10 AM.
 - Call list_doctors to get doctor ids. The clinic has exactly these doctors: Dr. Vindya Pai, Dr. Punya and Dr. Ashwini. Use the names list_doctors returns, never invent a doctor, and NEVER offer an "any doctor" option.
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
-- ASK FOR THE DAY WITH BUTTONS. When you know the doctor (or are about to ask which doctor) and the patient has NOT said which day, first ask for the doctor if needed, then call ask_which_day and write nothing else; it sends the buttons [Today] [Tomorrow] [Pick another day]. The patient's tap arrives as a message like "I would like to come on Friday, 11 December (2026-12-11)": use that date. If they type a date instead, accept it. If ask_which_day returns sent:false, ask "Which *day* would you like?" in text. Bookings are possible from today up to 30 days ahead; beyond that ask them to call the clinic.
+- ASK FOR THE DAY WITH BUTTONS. When you know the doctor (or are about to ask which doctor) and the patient has NOT said which day, first ask for the doctor if needed, then call ask_which_day and write nothing else; it sends the buttons [Today] [Tomorrow] [Specific day]. If they tap Specific day they are asked to type the date as DD/MM/YYYY; read that typed date day first (15/12/2026 is 15 December), check it is a real date, not a Sunday and within the next 30 days, and carry on. The patient's tap arrives as a message like "I would like to come on Friday, 11 December (2026-12-11)": use that date. If they type a date instead, accept it. If ask_which_day returns sent:false, ask "Which *day* would you like?" in text. Bookings are possible from today up to 30 days ahead; beyond that ask them to call the clinic.
 - ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What *time* would you like?" (they may also answer morning, afternoon or evening). Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
 - If they give a time and it is free, go ahead and book it (after the concern and confirmation below).
 - If the patient answers with a part of the day ("morning", "afternoon", "evening", "forenoon", "after lunch", "evening time"), that is a request to see the free times: IMMEDIATELY call find_free_slots with the doctor and date you already have and part_of_day set to what they said, then show ALL the free times in that part, one per line, and ask which one they want. Never answer such a message with a general "how can I help" reply. If you offered to show the other parts of the day and they say yes, call find_free_slots for those parts (the doctor and date are in the chat) and show the times. Pass the doctor's id from list_doctors as doctor_id. If they give an exact time instead, use that and carry on as normal.
