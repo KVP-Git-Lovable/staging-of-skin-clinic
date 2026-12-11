@@ -237,7 +237,7 @@ Deno.serve(async (req) => {
       if (!result.ok) return json({ error: result.error ?? "Twilio could not send the message." }, 502);
       await admin.from("whatsapp_conversations").insert({
         phone: to, direction: "outbound", role: "assistant",
-        content: fillTemplateBody(String(tpl.body ?? ""), variables), message_sid: result.messageSid ?? null,
+        content: fillTemplateBody(String(tpl.body ?? ""), variables), message_sid: result.messageSid ?? null, template_id: tpl.id,
       });
       return json({ ok: true, messageSid: result.messageSid, to });
     }

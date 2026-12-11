@@ -721,6 +721,26 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
             }
           }
         }
+        // Marketing templates sent outside journeys (for example the template page's Send Test Message)
+        // are remembered on the chat row itself.
+        const { data: lastTpl } = await sb.from("whatsapp_conversations").select("template_id, created_at")
+          .eq("phone", phone).eq("direction", "outbound").not("template_id", "is", null)
+          .order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if (lastTpl) {
+          const { data: tplRow } = await sb.from("comms_whatsapp_templates").select("category").eq("id", lastTpl.template_id).maybeSingle();
+          if (String((tplRow as any)?.category ?? "").toUpperCase() === "MARKETING") {
+            // Anything the bot sent after the offer means the patient is in a normal chat again.
+            const { count: later } = await sb.from("whatsapp_conversations").select("id", { count: "exact", head: true })
+              .eq("phone", phone).eq("direction", "inbound").gt("created_at", lastTpl.created_at).neq("message_sid", messageSid);
+            if (isFirstReplyToMarketing(lastTpl.created_at, later ?? 0)) {
+              const mText = marketingReplyText(CLINIC_PHONES_TEXT);
+              const mSid = await sendWhatsAppReply(phone, mText);
+              await sb.from("whatsapp_conversations").insert({ patient_id: patient?.id ?? null, phone, direction: "outbound", role: "assistant", content: mText, message_sid: mSid });
+              log("done_marketing_reply_template");
+              return;
+            }
+          }
+        }
       } catch (e) {
         console.error("[whatsapp-webhook] marketing check failed:", e instanceof Error ? e.message : e);
       }

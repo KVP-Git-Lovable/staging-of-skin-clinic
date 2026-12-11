@@ -19,6 +19,7 @@ describe("marketing template reply", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     const at = src.indexOf("done_marketing_reply");
     expect(at).toBeGreaterThan(0);
+    expect(src).toContain("done_marketing_reply_template");
     expect(at).toBeLessThan(src.indexOf('Deno.env.get("WHATSAPP_AI_BOT_ENABLED") !== "true"'));
     expect(src).toContain("Appointment buttons (Confirm / Modify / Cancel)");
   });
