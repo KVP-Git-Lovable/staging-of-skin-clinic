@@ -171,8 +171,8 @@ describe("free times are offered by part of the day", () => {
   it("splits the day into morning, afternoon and evening", () => {
     expect(partOfDay(11 * 60 + 45)).toBe("Morning");
     expect(partOfDay(12 * 60)).toBe("Afternoon");
-    expect(partOfDay(16 * 60 + 59)).toBe("Afternoon");
-    expect(partOfDay(17 * 60)).toBe("Evening");
+    expect(partOfDay(15 * 60 + 59)).toBe("Afternoon");
+    expect(partOfDay(16 * 60)).toBe("Evening");
   });
   it("shows only the asked-for part and names the other parts that have room", () => {
     const r = offerByPart("taken", free, 10 * 60 + 15);

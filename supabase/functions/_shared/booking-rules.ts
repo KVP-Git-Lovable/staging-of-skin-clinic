@@ -110,8 +110,8 @@ export function nextFreeMinutes(free: number[], afterMinute: number, count = 2):
   return [...free].sort((a, b) => Math.abs(a - afterMinute) - Math.abs(b - afterMinute) || a - b).slice(0, count).sort((a, b) => a - b);
 }
 
-/** Morning is before 12:00, afternoon 12:00 to 4:59 PM, evening from 5:00 PM. */
-export const partOfDay = (m: number): "Morning" | "Afternoon" | "Evening" => m < 12 * 60 ? "Morning" : m < 17 * 60 ? "Afternoon" : "Evening";
+/** Morning is before 12:00, afternoon 12:00 to 3:59 PM, evening from 4:00 PM. */
+export const partOfDay = (m: number): "Morning" | "Afternoon" | "Evening" => m < 12 * 60 ? "Morning" : m < 16 * 60 ? "Afternoon" : "Evening";
 
 /**
  * After a refusal: show the free times only in the part of the day the patient asked for, and
