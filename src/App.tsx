@@ -55,6 +55,7 @@ const WhatsAppLog = lazyWithReload(() => import("./pages/WhatsAppLog"));
 const Leads = lazyWithReload(() => import("./pages/Leads"));
 const WhatsAppCenter = lazyWithReload(() => import("./pages/communications/WhatsAppCenter"));
 const WhatsAppTemplates = lazyWithReload(() => import("./pages/communications/WhatsAppTemplates"));
+const WhatsAppTemplateDetail = lazyWithReload(() => import("./pages/communications/WhatsAppTemplateDetail"));
 const WhatsAppConfig = lazyWithReload(() => import("./pages/communications/WhatsAppConfig"));
 const WhatsAppConversations = lazyWithReload(() => import("./pages/communications/WhatsAppConversations"));
 const WhatsAppOptOuts = lazyWithReload(() => import("./pages/communications/WhatsAppOptOuts"));
@@ -320,6 +321,7 @@ const App = () => (
                     <Route path="/leads" element={<ProtectedRoute moduleKey="leads"><Leads /></ProtectedRoute>} />
                     <Route path="/communications/whatsapp" element={<ProtectedRoute moduleKey="communications"><WhatsAppCenter /></ProtectedRoute>} />
                     <Route path="/communications/whatsapp/templates" element={<ProtectedRoute moduleKey="communications"><WhatsAppTemplates /></ProtectedRoute>} />
+                    <Route path="/communications/whatsapp/templates/:id" element={<ProtectedRoute moduleKey="communications"><WhatsAppTemplateDetail /></ProtectedRoute>} />
                     <Route path="/communications/whatsapp/config" element={<ProtectedRoute moduleKey="communications"><WhatsAppConfig /></ProtectedRoute>} />
                     <Route path="/communications/whatsapp/conversations" element={<ProtectedRoute moduleKey="communications"><WhatsAppConversations /></ProtectedRoute>} />
                     <Route path="/communications/whatsapp/opt-outs" element={<ProtectedRoute moduleKey="communications"><WhatsAppOptOuts /></ProtectedRoute>} />

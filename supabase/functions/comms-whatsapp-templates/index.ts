@@ -1,5 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders, json, requireStaffId, twilioCreds } from "../_shared/comms-auth.ts";
+import { sendWhatsAppTemplate } from "../_shared/comms-whatsapp-send.ts";
+import { fillTemplateBody, normalizeTestNumber } from "../_shared/comms-template-test.ts";
 
 const TABLE = "comms_whatsapp_templates";
 const CONTENT_API = "https://content.twilio.com/v1";
@@ -214,6 +216,30 @@ Deno.serve(async (req) => {
         return json({ template: row, synced, failed });
       }
       return json({ synced, failed });
+    }
+
+    if (action === "send-test") {
+      // Staff-only test send of one approved template to any number they type.
+      const to = normalizeTestNumber(body.to);
+      if (!to) return json({ error: "Enter the number in international format, for example +919876543210." }, 400);
+      const { data: tpl } = await admin.from(TABLE).select("*").eq("id", String(body.template_id ?? "")).maybeSingle();
+      if (!tpl) return json({ error: "Template not found" }, 404);
+      if (!tpl.twilio_content_sid) return json({ error: "This template is not on Twilio yet." }, 400);
+      if (tpl.status !== "approved") return json({ error: `This template is not approved yet (status: ${tpl.status}). Refresh its status first.` }, 400);
+      const { data: optedOut } = await admin.from("comms_whatsapp_opt_outs").select("phone_last10").eq("phone_last10", to.slice(-10)).maybeSingle();
+      if (optedOut) return json({ error: "This number has opted out of WhatsApp messages (replied STOP), so nothing was sent." }, 409);
+      const needed = placeholders(String(tpl.body ?? ""));
+      const given = { ...((tpl.variable_samples ?? {}) as Record<string, string>), ...((body.variables ?? {}) as Record<string, string>) };
+      const variables = Object.fromEntries(needed.map((v) => [v, String(given[v] ?? "").trim()]));
+      const missing = needed.filter((v) => !variables[v]);
+      if (missing.length) return json({ error: `Fill in variable ${missing.map((m) => `{{${m}}}`).join(", ")} first.` }, 400);
+      const result = await sendWhatsAppTemplate({ phoneE164: to, twilioContentSid: tpl.twilio_content_sid as string, contentVariables: variables });
+      if (!result.ok) return json({ error: result.error ?? "Twilio could not send the message." }, 502);
+      await admin.from("whatsapp_conversations").insert({
+        phone: to, direction: "outbound", role: "assistant",
+        content: fillTemplateBody(String(tpl.body ?? ""), variables), message_sid: result.messageSid ?? null,
+      });
+      return json({ ok: true, messageSid: result.messageSid, to });
     }
 
     if (action !== "create") return json({ error: "Unknown action" }, 400);
