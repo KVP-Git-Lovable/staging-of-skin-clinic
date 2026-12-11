@@ -13,6 +13,7 @@ import {
 } from "../_shared/day-picker.ts";
 import { last10, validateSignup } from "../_shared/patient-signup.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
+import { isFirstReplyToMarketing, marketingReplyText } from "../_shared/marketing-reply.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
@@ -689,6 +690,40 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       await sb.from("whatsapp_conversations").insert({ patient_id: patient?.id ?? null, phone, direction: "outbound", role: "assistant", content: optReply, message_sid: optSid });
       log("done_opt_out");
       return;
+    }
+
+    // First reply to a marketing template: one fixed answer, no bot conversation about the offer.
+    // Appointment buttons (Confirm / Modify / Cancel) are never treated as offer replies.
+    if (!(detectButtonIntent(buttonText || "") || detectButtonIntent(userBody))) {
+      try {
+        const last = phone.replace(/\D/g, "").slice(-10);
+        const { data: onNumber } = await sb.from("patients").select("id").eq("phone_last10", last);
+        const ids = ((onNumber as any[] | null) ?? []).map((p) => p.id);
+        if (ids.length) {
+          const { data: sent } = await sb.from("comms_journey_message_log")
+            .select("template_id, sent_at").in("patient_id", ids).eq("channel", "whatsapp").not("template_id", "is", null)
+            .order("sent_at", { ascending: false }).limit(5);
+          const rows = (sent as any[] | null) ?? [];
+          const tplIds = [...new Set(rows.map((r) => r.template_id))];
+          const { data: tpls } = tplIds.length ? await sb.from("comms_whatsapp_templates").select("id, category").in("id", tplIds) : { data: [] };
+          const marketing = new Set(((tpls as any[] | null) ?? []).filter((t) => String(t.category).toUpperCase() === "MARKETING").map((t) => t.id));
+          const latest = rows.find((r) => marketing.has(r.template_id));
+          // Only the newest message counts: a later non-marketing journey message means the offer is old news.
+          if (latest && latest.sent_at === rows[0].sent_at) {
+            const { count } = await sb.from("whatsapp_conversations").select("id", { count: "exact", head: true })
+              .eq("phone", phone).eq("direction", "inbound").gt("created_at", latest.sent_at).neq("message_sid", messageSid);
+            if (isFirstReplyToMarketing(latest.sent_at, count ?? 0)) {
+              const mText = marketingReplyText(CLINIC_PHONES_TEXT);
+              const mSid = await sendWhatsAppReply(phone, mText);
+              await sb.from("whatsapp_conversations").insert({ patient_id: patient?.id ?? ids[0], phone, direction: "outbound", role: "assistant", content: mText, message_sid: mSid });
+              log("done_marketing_reply");
+              return;
+            }
+          }
+        }
+      } catch (e) {
+        console.error("[whatsapp-webhook] marketing check failed:", e instanceof Error ? e.message : e);
+      }
     }
 
     // The bot is switched off unless the secret WHATSAPP_AI_BOT_ENABLED is exactly "true".
