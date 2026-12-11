@@ -8174,6 +8174,7 @@ export type Database = {
           patient_id: string | null
           phone: string
           role: string
+          template_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -8185,6 +8186,7 @@ export type Database = {
           patient_id?: string | null
           phone: string
           role: string
+          template_id?: string | null
         }
         Update: {
           content?: string
@@ -8195,6 +8197,7 @@ export type Database = {
           patient_id?: string | null
           phone?: string
           role?: string
+          template_id?: string | null
         }
         Relationships: [
           {
