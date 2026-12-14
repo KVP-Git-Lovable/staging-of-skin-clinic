@@ -77,7 +77,7 @@ Welcome to ${CLINIC_INFO.name}, Mangalore. I'm the clinic's WhatsApp assistant.
 
 I can help you with:
 1. Your appointments - view, book, change or cancel
-2. Send invoice, Prescriptions
+2. Send invoice, prescriptions
 3. Clinic address, timings and contact details
 
 How can I help you today?`;
