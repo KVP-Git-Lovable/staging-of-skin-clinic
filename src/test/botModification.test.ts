@@ -49,7 +49,7 @@ describe("the bot's change and cancel tools", () => {
 describe("confirmation messages are laid out line by line", () => {
   const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
   it("gives the AI an exact layout for booking and for changing", () => {
-    expect(src).toContain("Please confirm your appointment:\nDoctor: *Dr. Vindya Pai*\nDate: *Monday, 7 December*\nTime: *11:00 AM*");
+    expect(src).toContain("Please confirm your appointment:\nDoctor: *Dr. Vindhya Pai*\nDate: *Monday, 7 December*\nTime: *11:00 AM*");
     expect(src).toContain("Please confirm the change:\nDoctor:");
     expect(src).toContain("Shall I book it?");
   });

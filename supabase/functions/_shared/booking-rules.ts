@@ -19,17 +19,24 @@ export interface DoctorHours { from: number; to: number }
 
 /** Working hours by the doctor's first name. Anyone else gets the clinic window. */
 const HOURS_BY_NAME: Array<[RegExp, DoctorHours]> = [
-  [/vindya/i, { from: 10 * 60, to: 19 * 60 + 30 }],
+  [/vindh?ya/i, { from: 10 * 60, to: 19 * 60 + 30 }],
   [/punya/i, { from: 10 * 60, to: 19 * 60 }],
   [/ashwini/i, { from: 11 * 60, to: 19 * 60 + 30 }],
 ];
 
-/** The three doctors patients can book, and the names the bot shows. */
+/** The three doctors patients can book, in the order the bot lists them, with their full names. */
 const BOOKING_DOCTORS: Array<[RegExp, string]> = [
-  [/vindya/i, "Dr. Vindya Pai"],
-  [/punya/i, "Dr. Punya"],
-  [/ashwini/i, "Dr. Ashwini"],
+  [/vindh?ya/i, "Dr. Vindhya Pai"],
+  [/punya/i, "Dr. Punya Suvarna"],
+  [/ashwini/i, "Dr. Ashwini Ashokan"],
 ];
+
+/** Position of a booking doctor in the list (0, 1, 2) so lists always read Vindhya, Punya, Ashwini. */
+export function bookingDoctorRank(firstName: string | null | undefined, lastName?: string | null): number {
+  const full = `${firstName || ""} ${lastName || ""}`;
+  const i = BOOKING_DOCTORS.findIndex(([re]) => re.test(full));
+  return i < 0 ? BOOKING_DOCTORS.length : i;
+}
 
 /** The name to show for a staff member, or null if they are not one of the three booking doctors. */
 export function bookingDoctorName(firstName: string | null | undefined, lastName?: string | null): string | null {

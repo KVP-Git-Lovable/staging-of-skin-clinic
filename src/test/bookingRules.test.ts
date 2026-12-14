@@ -5,7 +5,7 @@ import { checkSlot, doctorHours, formatMinutes, freeSlotMinutes, istParts, nextF
 const at = (ymd: string, hhmm: string) => new Date(`${ymd}T${hhmm}:00+05:30`);
 // Thursday 3 Dec 2026, 3:07 PM at the clinic
 const now = at("2026-12-03", "15:07");
-const VINDYA = "Dr. Vindya Pai", PUNYA = "Dr. Punya Suvarna", ASHWINI = "Dr. Ashwini Ashokan";
+const VINDYA = "Dr. Vindhya Pai", PUNYA = "Dr. Punya Suvarna", ASHWINI = "Dr. Ashwini Ashokan";
 const slot = (d: string, t: string, doc: string, busy: Array<[string, string]> = []) =>
   checkSlot({ start: at(d, t), doctorName: doc, now, busy: busy.map(([a, b]) => ({ start: at(d, a), end: at(d, b) })) });
 const code = (r: ReturnType<typeof checkSlot>) => (r.ok ? "ok" : r.code);
@@ -117,13 +117,23 @@ describe("waiting for the clinic to confirm", () => {
 });
 
 describe("the three booking doctors", () => {
-  it("shows Dr. Vindya Pai, Dr. Punya and Dr. Ashwini, and nobody else", async () => {
-    const { bookingDoctorName } = await import("../../supabase/functions/_shared/booking-rules");
-    expect(bookingDoctorName("Vindya", "Pai")).toBe("Dr. Vindya Pai");
-    expect(bookingDoctorName("Punya", "Suvarna")).toBe("Dr. Punya");
-    expect(bookingDoctorName("Ashwini", "(test)")).toBe("Dr. Ashwini");
+  it("shows the three doctors by their full names, and nobody else", async () => {
+    const { bookingDoctorName, bookingDoctorRank } = await import("../../supabase/functions/_shared/booking-rules");
+    expect(bookingDoctorName("Vindya", "Pai")).toBe("Dr. Vindhya Pai");
+    expect(bookingDoctorName("Vindhya", "Pai")).toBe("Dr. Vindhya Pai");
+    expect(bookingDoctorName("Punya", "Suvarna")).toBe("Dr. Punya Suvarna");
+    expect(bookingDoctorName("Ashwini", "(test)")).toBe("Dr. Ashwini Ashokan");
+    expect(bookingDoctorName("Ashwini", "Ashokan")).toBe("Dr. Ashwini Ashokan");
     expect(bookingDoctorName("Devona", "Sequeira")).toBeNull();
     expect(bookingDoctorName("Chandrakumar", "Shetty")).toBeNull();
+    expect(bookingDoctorName("P", "Suraksha")).toBeNull();
+  });
+  it("lists the doctors in the order Vindhya, Punya, Ashwini", async () => {
+    const { bookingDoctorRank } = await import("../../supabase/functions/_shared/booking-rules");
+    const staff = [["Ashwini", "Ashokan"], ["P", "Suraksha"], ["Punya", "Suvarna"], ["Vindhya", "Pai"]];
+    const sorted = staff.filter(([f, l]) => bookingDoctorRank(f, l) < 3).sort((a, b) => bookingDoctorRank(a[0], a[1]) - bookingDoctorRank(b[0], b[1]));
+    expect(sorted.map((d) => d[0])).toEqual(["Vindhya", "Punya", "Ashwini"]);
+    expect(bookingDoctorRank("P", "Suraksha")).toBe(3);
   });
   it("the bot lists only those doctors, never offers 'any doctor', and keeps bold clean", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
