@@ -31,6 +31,12 @@ export const OFFERS: OfferInfo[] = [
 
 export const OFFER_CONTEXT_DAYS = 35;
 
+/**
+ * OFF for now: every offer reply gets the one fixed "Thank you for your reply... please call us" message.
+ * Set to true to let the bot answer offer questions from the facts above (the code and tests are kept ready).
+ */
+export const OFFER_ANSWERS_ENABLED = false;
+
 export function offerForTemplate(name: unknown): OfferInfo | null {
   const n = String(name ?? "").trim().toLowerCase();
   return OFFERS.find((o) => o.templates.includes(n)) ?? null;

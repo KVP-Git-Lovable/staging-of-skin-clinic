@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { birthdayOfferWindow, offerForTemplate, offerPrompt, prettyDate } from "../../supabase/functions/_shared/offer-info";
+import { OFFER_ANSWERS_ENABLED, birthdayOfferWindow, offerForTemplate, offerPrompt, prettyDate } from "../../supabase/functions/_shared/offer-info";
 
 describe("birthday offer window", () => {
   it("3 Dec birthday: valid until 3 Jan, both days included", () => {
@@ -54,6 +54,9 @@ describe("offer is tied to its template", () => {
   it("is wired into the webhook for patients only, with the AI, within the context window", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     expect(src).toContain("offerPrompt(offerInfo");
-    expect(src).toContain("offer && aiOn && patient && ageDays <= OFFER_CONTEXT_DAYS");
+    expect(src).toContain("OFFER_ANSWERS_ENABLED && offer && aiOn && patient && ageDays <= OFFER_CONTEXT_DAYS");
+  });
+  it("is switched off for now: every offer reply gets the fixed message", () => {
+    expect(OFFER_ANSWERS_ENABLED).toBe(false);
   });
 });

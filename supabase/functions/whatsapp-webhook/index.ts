@@ -13,7 +13,7 @@ import {
 } from "../_shared/day-picker.ts";
 import { last10, validateSignup } from "../_shared/patient-signup.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
-import { OFFER_CONTEXT_DAYS, offerForTemplate, offerPrompt, type OfferInfo } from "../_shared/offer-info.ts";
+import { OFFER_ANSWERS_ENABLED, OFFER_CONTEXT_DAYS, offerForTemplate, offerPrompt, type OfferInfo } from "../_shared/offer-info.ts";
 import { isCampaignCategory, isFirstReplyToMarketing, marketingReplyText } from "../_shared/marketing-reply.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
@@ -734,7 +734,7 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
           const offer = offerForTemplate(camp.name);
           const aiOn = Deno.env.get("WHATSAPP_AI_BOT_ENABLED") === "true";
           const ageDays = (Date.now() - new Date(camp.sentAt).getTime()) / 86_400_000;
-          if (offer && aiOn && patient && ageDays <= OFFER_CONTEXT_DAYS) {
+          if (OFFER_ANSWERS_ENABLED && offer && aiOn && patient && ageDays <= OFFER_CONTEXT_DAYS) {
             offerInfo = offer;
           } else {
             const { count } = await sb.from("whatsapp_conversations").select("id", { count: "exact", head: true })
