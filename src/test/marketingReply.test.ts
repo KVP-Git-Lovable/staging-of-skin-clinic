@@ -30,3 +30,28 @@ describe("marketing template reply", () => {
     expect(src).toContain("Appointment buttons (Confirm / Modify / Cancel)");
   });
 });
+
+import { mentionsOffer } from "../../supabase/functions/_shared/marketing-reply";
+describe("offer-related messages get the fixed reply, normal booking does not", () => {
+  it.each([
+    "I want to book a consultation for my birthday month",
+    "Is the birthday offer still valid?",
+    "Any discount on Hydrafacial?",
+    "how to get this coupon",
+    "Is there 10% off",
+    "Book for my bday",
+  ])("matches: %s", (t) => expect(mentionsOffer(t)).toBe(true));
+  it.each([
+    "Book an appointment tomorrow",
+    "Dr Vindya at 5.30pm",
+    "I want to cancel my appointment",
+    "How to deal with acne scars",
+    "Send my invoice",
+    "1",
+  ])("does not match: %s", (t) => expect(mentionsOffer(t)).toBe(false));
+  it("runs only for registered patients, before the booking flow", () => {
+    const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+    expect(src).toContain("patient && mentionsOffer(userBody)");
+    expect(src.indexOf("done_offer_query")).toBeLessThan(src.indexOf('Deno.env.get("WHATSAPP_AI_BOT_ENABLED") !== "true"'));
+  });
+});

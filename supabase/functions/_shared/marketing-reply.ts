@@ -22,3 +22,10 @@ export function isFirstReplyToMarketing(
   if (now.getTime() - sent > MARKETING_REPLY_WINDOW_DAYS * 86_400_000) return false;
   return inboundTimesSince === 0;
 }
+
+/**
+ * A message that is about an offer: birthday offer / month, offer, discount, coupon, promotion, "10% off".
+ * Normal booking messages do not match, so they go on to the booking flow.
+ */
+const OFFER_WORDS = /\b(birthday|bday|b'?day|offers?|discounts?|coupons?|promos?|promotions?|vouchers?)\b|\d+\s*%|percent\s*off/i;
+export const mentionsOffer = (text: unknown): boolean => OFFER_WORDS.test(String(text ?? ""));

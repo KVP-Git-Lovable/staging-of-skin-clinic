@@ -14,7 +14,7 @@ import {
 import { last10, validateSignup } from "../_shared/patient-signup.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
 import { OFFER_ANSWERS_ENABLED, OFFER_CONTEXT_DAYS, offerForTemplate, offerPrompt, type OfferInfo } from "../_shared/offer-info.ts";
-import { isCampaignCategory, isFirstReplyToMarketing, marketingReplyText } from "../_shared/marketing-reply.ts";
+import { isCampaignCategory, isFirstReplyToMarketing, marketingReplyText, mentionsOffer } from "../_shared/marketing-reply.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
@@ -729,6 +729,16 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
     let offerInfo: OfferInfo | null = null;
     if (!(detectButtonIntent(buttonText || "") || detectButtonIntent(userBody))) {
       try {
+        // A registered patient who writes about the birthday month, an offer, discount or coupon (including
+        // "book a consultation for my birthday month") gets the same fixed message, whenever they write it.
+        // Ordinary booking messages do not match and go on to the booking flow.
+        if (patient && mentionsOffer(userBody)) {
+          const oText = marketingReplyText(CLINIC_PHONES_TEXT);
+          const oSid = await sendWhatsAppReply(phone, oText);
+          await sb.from("whatsapp_conversations").insert({ patient_id: patient.id, phone, direction: "outbound", role: "assistant", content: oText, message_sid: oSid });
+          log("done_offer_query");
+          return;
+        }
         const camp = await findRecentCampaign(sb, phone);
         if (camp) {
           const offer = offerForTemplate(camp.name);
