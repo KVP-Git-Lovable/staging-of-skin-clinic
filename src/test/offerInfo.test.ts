@@ -31,6 +31,7 @@ describe("birthday offer window", () => {
 
 describe("offer is tied to its template", () => {
   it("knows the birthday template and nothing else", () => {
+    expect(offerForTemplate("skin_birthday_message")?.title).toContain("Birthday Month");
     expect(offerForTemplate("birthday_message")?.title).toContain("Birthday Month");
     expect(offerForTemplate("Birthday_Message")).not.toBeNull();
     expect(offerForTemplate("skin_hair_product")).toBeNull();

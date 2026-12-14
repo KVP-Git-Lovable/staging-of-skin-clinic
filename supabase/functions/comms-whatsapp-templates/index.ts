@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders, json, requireStaffId, twilioCreds } from "../_shared/comms-auth.ts";
 import { sendWhatsAppTemplate } from "../_shared/comms-whatsapp-send.ts";
-import { fillTemplateBody, normalizeTestNumber } from "../_shared/comms-template-test.ts";
+import { explainTwilioError, fillTemplateBody, normalizeTestNumber } from "../_shared/comms-template-test.ts";
 
 const TABLE = "comms_whatsapp_templates";
 const CONTENT_API = "https://content.twilio.com/v1";
@@ -239,7 +239,19 @@ Deno.serve(async (req) => {
         phone: to, direction: "outbound", role: "assistant",
         content: fillTemplateBody(String(tpl.body ?? ""), variables), message_sid: result.messageSid ?? null, template_id: tpl.id,
       });
-      return json({ ok: true, messageSid: result.messageSid, to });
+      // Twilio accepting a message is not the same as WhatsApp delivering it, so look at what happened to it.
+      let status = "queued", errorCode: string | null = null, errorMessage: string | null = null;
+      for (const waitMs of [3000, 4000]) {
+        await new Promise((r) => setTimeout(r, waitMs));
+        const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${creds!.sid}/Messages/${result.messageSid}.json`, { headers: { Authorization: creds!.auth } }).catch(() => null);
+        const m = res && res.ok ? ((await res.json().catch(() => ({}))) as Json) : null;
+        if (!m) continue;
+        status = String(m.status ?? status);
+        errorCode = m.error_code ? String(m.error_code) : null;
+        errorMessage = m.error_message ? String(m.error_message) : null;
+        if (["delivered", "read", "failed", "undelivered"].includes(status)) break;
+      }
+      return json({ ok: true, messageSid: result.messageSid, to, status, errorCode, reason: explainTwilioError(errorCode, errorMessage) });
     }
 
     if (action !== "create") return json({ error: "Unknown action" }, 400);

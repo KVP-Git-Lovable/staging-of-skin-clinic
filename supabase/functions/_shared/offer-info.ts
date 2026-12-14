@@ -16,7 +16,7 @@ export type OfferInfo = {
 
 export const OFFERS: OfferInfo[] = [
   {
-    templates: ["birthday_message"],
+    templates: ["birthday_message", "skin_birthday_message"],
     title: "Celebrate Your Birthday Month with Glowing Skin",
     birthdayWindow: true,
     facts: [

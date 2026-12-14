@@ -25,3 +25,12 @@ describe("template test send", () => {
     expect(fn).toContain("comms_whatsapp_opt_outs");
   });
 });
+
+import { explainTwilioError } from "../../supabase/functions/_shared/comms-template-test";
+describe("delivery result of a test send", () => {
+  it("explains known failures and falls back to Twilio's own words", () => {
+    expect(explainTwilioError(null, null)).toBeNull();
+    expect(explainTwilioError("63049", null)).toContain("marketing");
+    expect(explainTwilioError("99999", "Something odd")).toBe("Something odd (error 99999)");
+  });
+});

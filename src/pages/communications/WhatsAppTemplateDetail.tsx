@@ -65,8 +65,17 @@ export default function WhatsAppTemplateDetail() {
   });
 
   const send = useMutation({
-    mutationFn: () => invokeTemplates({ action: "send-test", template_id: id, to, variables: vars }),
-    onSuccess: () => { toast.success(`Test message sent to ${to.trim()}`); setOpen(false); },
+    mutationFn: () => invokeTemplates<{ status?: string; errorCode?: string | null; reason?: string | null }>({ action: "send-test", template_id: id, to, variables: vars }),
+    onSuccess: (r) => {
+      setOpen(false);
+      if (r.status === "failed" || r.status === "undelivered") {
+        toast.error(`Not delivered to ${to.trim()}${r.errorCode ? ` (error ${r.errorCode})` : ""}. ${r.reason ?? ""}`.trim(), { duration: 15000 });
+      } else if (r.status === "delivered" || r.status === "read") {
+        toast.success(`Delivered to ${to.trim()}`);
+      } else {
+        toast.success(`Accepted by WhatsApp for ${to.trim()} (status: ${r.status ?? "queued"}). It may take a moment to arrive.`);
+      }
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 
