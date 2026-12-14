@@ -4,6 +4,9 @@
  */
 export const MARKETING_REPLY_WINDOW_DAYS = 7;
 
+/** Templates whose first reply gets the fixed answer: Marketing and Utility (not Authentication codes). */
+export const isCampaignCategory = (category: unknown): boolean => ["MARKETING", "UTILITY"].includes(String(category ?? "").toUpperCase());
+
 export const marketingReplyText = (phones: string): string =>
   `Thank you for your reply. If you would like to know more about the offer, please call us at ${phones}.`;
 

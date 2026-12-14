@@ -13,7 +13,8 @@ import {
 } from "../_shared/day-picker.ts";
 import { last10, validateSignup } from "../_shared/patient-signup.ts";
 import { formatIstDate, formatIstTime, istDateTime, istDayBounds } from "../_shared/ist-time.ts";
-import { isFirstReplyToMarketing, marketingReplyText } from "../_shared/marketing-reply.ts";
+import { OFFER_CONTEXT_DAYS, offerForTemplate, offerPrompt, type OfferInfo } from "../_shared/offer-info.ts";
+import { isCampaignCategory, isFirstReplyToMarketing, marketingReplyText } from "../_shared/marketing-reply.ts";
 import { CLINIC_PHONES_TEXT, clinicInfoPrompt, greetingReply, unregisteredNumberReply } from "../_shared/clinic-info.ts";
 import {
   LOCK_MINUTES, MAX_FAILED_ATTEMPTS, matchCandidate, parseDateOfBirth, sessionIsFresh, wantsToSwitchPatient,
@@ -642,6 +643,34 @@ function detectButtonIntent(text: string): "modify" | "cancel" | "confirm" | nul
 const OPT_OUT_RE = /^\s*(stop|unsubscribe|opt[\s-]?out|stop (all )?messages?)\s*[.!]*\s*$/i;
 
 // ---------- Background processor ----------
+/** The newest Marketing/Utility template sent to this number: from a journey, or from a template test send. */
+async function findRecentCampaign(sb: any, phone: string): Promise<{ name: string; sentAt: string; patientId: string | null } | null> {
+  const found: { name: string; sentAt: string; patientId: string | null }[] = [];
+  const last = phone.replace(/\D/g, "").slice(-10);
+  const { data: onNumber } = await sb.from("patients").select("id").eq("phone_last10", last);
+  const ids = ((onNumber as any[] | null) ?? []).map((p) => p.id);
+  if (ids.length) {
+    const { data: sent } = await sb.from("comms_journey_message_log")
+      .select("template_id, sent_at, patient_id").in("patient_id", ids).eq("channel", "whatsapp").not("template_id", "is", null)
+      .order("sent_at", { ascending: false }).limit(5);
+    const rows = (sent as any[] | null) ?? [];
+    if (rows.length) {
+      const { data: t } = await sb.from("comms_whatsapp_templates").select("id, name, category").eq("id", rows[0].template_id).maybeSingle();
+      // Only the newest journey message counts: a later non-campaign message means the offer is old news.
+      if (t && isCampaignCategory((t as any).category)) found.push({ name: (t as any).name, sentAt: rows[0].sent_at, patientId: rows[0].patient_id });
+    }
+  }
+  const { data: lastTpl } = await sb.from("whatsapp_conversations").select("template_id, created_at")
+    .eq("phone", phone).eq("direction", "outbound").not("template_id", "is", null)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (lastTpl) {
+    const { data: t } = await sb.from("comms_whatsapp_templates").select("name, category").eq("id", (lastTpl as any).template_id).maybeSingle();
+    if (t && isCampaignCategory((t as any).category)) found.push({ name: (t as any).name, sentAt: (lastTpl as any).created_at, patientId: null });
+  }
+  found.sort((a, b) => b.sentAt.localeCompare(a.sentAt));
+  return found[0] ?? null;
+}
+
 async function processMessage(opts: { fromRaw: string; userBody: string; messageSid: string; t0: number; buttonText?: string; buttonId?: string }) {
   const { fromRaw, userBody, messageSid, t0, buttonText, buttonId } = opts;
   const sidTag = messageSid || "no-sid";
@@ -692,51 +721,29 @@ async function processMessage(opts: { fromRaw: string; userBody: string; message
       return;
     }
 
-    // First reply to a marketing template: one fixed answer, no bot conversation about the offer.
+    // A reply to a Marketing or Utility template (journeys and template test sends).
+    //  - A campaign with known offer facts (see _shared/offer-info.ts): the AI answers offer questions below,
+    //    using only those facts, for up to OFFER_CONTEXT_DAYS after the message.
+    //  - Any other campaign: the first reply gets one fixed answer pointing to the clinic phones.
     // Appointment buttons (Confirm / Modify / Cancel) are never treated as offer replies.
+    let offerInfo: OfferInfo | null = null;
     if (!(detectButtonIntent(buttonText || "") || detectButtonIntent(userBody))) {
       try {
-        const last = phone.replace(/\D/g, "").slice(-10);
-        const { data: onNumber } = await sb.from("patients").select("id").eq("phone_last10", last);
-        const ids = ((onNumber as any[] | null) ?? []).map((p) => p.id);
-        if (ids.length) {
-          const { data: sent } = await sb.from("comms_journey_message_log")
-            .select("template_id, sent_at").in("patient_id", ids).eq("channel", "whatsapp").not("template_id", "is", null)
-            .order("sent_at", { ascending: false }).limit(5);
-          const rows = (sent as any[] | null) ?? [];
-          const tplIds = [...new Set(rows.map((r) => r.template_id))];
-          const { data: tpls } = tplIds.length ? await sb.from("comms_whatsapp_templates").select("id, category").in("id", tplIds) : { data: [] };
-          const marketing = new Set(((tpls as any[] | null) ?? []).filter((t) => String(t.category).toUpperCase() === "MARKETING").map((t) => t.id));
-          const latest = rows.find((r) => marketing.has(r.template_id));
-          // Only the newest message counts: a later non-marketing journey message means the offer is old news.
-          if (latest && latest.sent_at === rows[0].sent_at) {
+        const camp = await findRecentCampaign(sb, phone);
+        if (camp) {
+          const offer = offerForTemplate(camp.name);
+          const aiOn = Deno.env.get("WHATSAPP_AI_BOT_ENABLED") === "true";
+          const ageDays = (Date.now() - new Date(camp.sentAt).getTime()) / 86_400_000;
+          if (offer && aiOn && patient && ageDays <= OFFER_CONTEXT_DAYS) {
+            offerInfo = offer;
+          } else {
             const { count } = await sb.from("whatsapp_conversations").select("id", { count: "exact", head: true })
-              .eq("phone", phone).eq("direction", "inbound").gt("created_at", latest.sent_at).neq("message_sid", messageSid);
-            if (isFirstReplyToMarketing(latest.sent_at, count ?? 0)) {
+              .eq("phone", phone).eq("direction", "inbound").gt("created_at", camp.sentAt).neq("message_sid", messageSid);
+            if (isFirstReplyToMarketing(camp.sentAt, count ?? 0)) {
               const mText = marketingReplyText(CLINIC_PHONES_TEXT);
               const mSid = await sendWhatsAppReply(phone, mText);
-              await sb.from("whatsapp_conversations").insert({ patient_id: patient?.id ?? ids[0], phone, direction: "outbound", role: "assistant", content: mText, message_sid: mSid });
+              await sb.from("whatsapp_conversations").insert({ patient_id: patient?.id ?? camp.patientId ?? null, phone, direction: "outbound", role: "assistant", content: mText, message_sid: mSid });
               log("done_marketing_reply");
-              return;
-            }
-          }
-        }
-        // Marketing templates sent outside journeys (for example the template page's Send Test Message)
-        // are remembered on the chat row itself.
-        const { data: lastTpl } = await sb.from("whatsapp_conversations").select("template_id, created_at")
-          .eq("phone", phone).eq("direction", "outbound").not("template_id", "is", null)
-          .order("created_at", { ascending: false }).limit(1).maybeSingle();
-        if (lastTpl) {
-          const { data: tplRow } = await sb.from("comms_whatsapp_templates").select("category").eq("id", lastTpl.template_id).maybeSingle();
-          if (String((tplRow as any)?.category ?? "").toUpperCase() === "MARKETING") {
-            // Anything the bot sent after the offer means the patient is in a normal chat again.
-            const { count: later } = await sb.from("whatsapp_conversations").select("id", { count: "exact", head: true })
-              .eq("phone", phone).eq("direction", "inbound").gt("created_at", lastTpl.created_at).neq("message_sid", messageSid);
-            if (isFirstReplyToMarketing(lastTpl.created_at, later ?? 0)) {
-              const mText = marketingReplyText(CLINIC_PHONES_TEXT);
-              const mSid = await sendWhatsAppReply(phone, mText);
-              await sb.from("whatsapp_conversations").insert({ patient_id: patient?.id ?? null, phone, direction: "outbound", role: "assistant", content: mText, message_sid: mSid });
-              log("done_marketing_reply_template");
               return;
             }
           }
@@ -1020,6 +1027,8 @@ UPCOMING APPOINTMENTS:
 ${upcomingContext}
 
 ${clinicInfoPrompt()}
+
+${offerInfo ? offerPrompt(offerInfo, patient?.date_of_birth, todayIst(), CLINIC_PHONES_TEXT) : ""}
 
 You can help patients:
 - Book, cancel, or reschedule appointments

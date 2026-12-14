@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { isFirstReplyToMarketing, marketingReplyText } from "../../supabase/functions/_shared/marketing-reply";
+import { isCampaignCategory, isFirstReplyToMarketing, marketingReplyText } from "../../supabase/functions/_shared/marketing-reply";
 
 const now = new Date("2026-12-11T10:00:00Z");
 describe("marketing template reply", () => {
@@ -8,6 +8,12 @@ describe("marketing template reply", () => {
     expect(marketingReplyText("+91 96201 23030 / +91 63607 53030")).toBe(
       "Thank you for your reply. If you would like to know more about the offer, please call us at +91 96201 23030 / +91 63607 53030.",
     );
+  });
+  it("covers Marketing and Utility templates but not Authentication", () => {
+    expect(isCampaignCategory("MARKETING")).toBe(true);
+    expect(isCampaignCategory("utility")).toBe(true);
+    expect(isCampaignCategory("AUTHENTICATION")).toBe(false);
+    expect(isCampaignCategory(null)).toBe(false);
   });
   it("answers only the first reply inside 7 days", () => {
     expect(isFirstReplyToMarketing("2026-12-10T10:00:00Z", 0, now)).toBe(true);
@@ -19,7 +25,7 @@ describe("marketing template reply", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     const at = src.indexOf("done_marketing_reply");
     expect(at).toBeGreaterThan(0);
-    expect(src).toContain("done_marketing_reply_template");
+    expect(src).toContain("findRecentCampaign(sb, phone)");
     expect(at).toBeLessThan(src.indexOf('Deno.env.get("WHATSAPP_AI_BOT_ENABLED") !== "true"'));
     expect(src).toContain("Appointment buttons (Confirm / Modify / Cancel)");
   });
