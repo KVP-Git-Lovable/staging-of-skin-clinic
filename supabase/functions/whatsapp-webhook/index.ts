@@ -5,7 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES, statusForPatient, whyNotChangeable } from "../_shared/appointment-status.ts";
-import { bookingDoctorName, bookingDoctorRank, checkSlot, formatMinutes, freeSlotMinutes, istParts, nearestMinute, offerByPart, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
+import { bookingDoctorName, bookingDoctorRank, checkSlot, formatMinutes, freeSlotMinutes, istParts, nearestMinute, offerByPart, SLOT_MINUTES, type Busy, type SlotCode } from "../_shared/booking-rules.ts";
 import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
 import {
   addDays, dateId, dayButtonsContent, daysInBlock, dayLabel, DAY_LIST_QUESTION, DAY_QUESTION, listContent, listVariables,
@@ -261,11 +261,11 @@ async function nextDayWithFreeTimes(sb: any, fromYmd: string): Promise<{ date: s
  */
 async function pickAnyDoctor(sb: any, ymd: string, start: Date): Promise<{ chosen?: { id: string; name: string }; out?: any }> {
   const days = await allDoctorSlots(sb, ymd);
-  const fails: { code: string; message: string }[] = [];
+  const fails: { code: SlotCode; message: string }[] = [];
   for (const d of days) {
     const res = checkSlot({ start, doctorName: d.name, busy: await busyFor(sb, d.id, ymd), now: new Date() });
     if (res.ok) return { chosen: { id: d.id, name: d.name } };
-    fails.push({ code: res.code, message: res.message });
+    if (res.code && res.message) fails.push({ code: res.code, message: res.message });
   }
   const minutes = istParts(start).minutes;
   const general = fails.find((f) => ["closed", "past", "grid", "window"].includes(f.code));
