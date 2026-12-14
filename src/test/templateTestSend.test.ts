@@ -34,3 +34,6 @@ describe("delivery result of a test send", () => {
     expect(explainTwilioError("99999", "Something odd")).toBe("Something odd (error 99999)");
   });
 });
+it("explains Twilio 63012 as a temporary WhatsApp-side error", () => {
+  expect(explainTwilioError("63012", null)).toContain("internal error");
+});

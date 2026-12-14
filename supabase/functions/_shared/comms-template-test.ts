@@ -13,6 +13,7 @@ export function fillTemplateBody(body: string, variables: Record<string, string>
 
 const REASONS: Record<string, string> = {
   "63049": "WhatsApp (Meta) chose not to deliver this marketing message to this person. This usually happens when a number has received several marketing messages without replying.",
+  "63012": "WhatsApp's service returned an internal error. This is usually temporary on WhatsApp's side: wait a few minutes and send again. If it keeps happening, send Twilio support the message ID.",
   "63016": "WhatsApp only allows this kind of message inside 24 hours of the person's last message, or as an approved template.",
   "63003": "This number could not be found on WhatsApp.",
   "63024": "This is not a valid WhatsApp number.",
