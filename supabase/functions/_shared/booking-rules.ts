@@ -131,3 +131,14 @@ export function offerByPart(code: string | undefined, free: number[], requestedM
   const others = (["Morning", "Afternoon", "Evening"] as const).filter((x) => x !== part && free.some((m) => partOfDay(m) === x));
   return { requested_part: part, free_times_in_requested_part: same, other_parts_with_free_slots: others as string[] };
 }
+
+/** The free time closest to the asked time, before or after it. A tie goes to the earlier time. */
+export function nearestMinute(free: number[], requested: number): number | null {
+  let best: number | null = null;
+  for (const m of free) {
+    if (best === null) { best = m; continue; }
+    const d = Math.abs(m - requested), bd = Math.abs(best - requested);
+    if (d < bd || (d === bd && m < best)) best = m;
+  }
+  return best;
+}

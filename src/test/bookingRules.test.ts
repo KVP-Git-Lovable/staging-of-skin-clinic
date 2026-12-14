@@ -135,10 +135,11 @@ describe("the three booking doctors", () => {
     expect(sorted.map((d) => d[0])).toEqual(["Vindhya", "Punya", "Ashwini"]);
     expect(bookingDoctorRank("P", "Suraksha")).toBe(3);
   });
-  it("the bot lists only those doctors, never offers 'any doctor', and keeps bold clean", () => {
+  it("the bot lists only those doctors, offers 'Any doctor' as option 4, and keeps bold clean", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     expect(src).toContain("bookingDoctorName(d.first_name, d.last_name)");
-    expect(src).toContain('NEVER offer an "any doctor" option');
+    expect(src).toContain("4. Any doctor (not sure, you choose for me)");
+    expect(src).not.toContain('NEVER offer an "any doctor" option');
     expect(src).toContain("WhatsApp bold is ONE asterisk");
     expect(src).toContain("assistantText = cleanWhatsAppText(assistantText)");
   });
@@ -223,5 +224,25 @@ describe("details given together", () => {
     const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
     expect(src).toContain("READ THE WHOLE CHAT");
     expect(src).toContain("Vindya 5.30pm");
+  });
+});
+
+describe("Any doctor", () => {
+  const nearest = (free: number[], at: number) => import("../../supabase/functions/_shared/booking-rules").then((m) => m.nearestMinute(free, at));
+  it("finds the closest free time on either side, and the earlier one on a tie", async () => {
+    expect(await nearest([10 * 60 + 45, 11 * 60 + 15, 14 * 60], 11 * 60)).toBe(10 * 60 + 45);
+    expect(await nearest([11 * 60 + 15, 14 * 60], 11 * 60)).toBe(11 * 60 + 15);
+    expect(await nearest([10 * 60, 12 * 60], 11 * 60 + 5)).toBe(12 * 60);
+    expect(await nearest([], 11 * 60)).toBeNull();
+  });
+  it("is wired: picks a doctor in list order, offers the nearest time, then the next day", () => {
+    const src = readFileSync("supabase/functions/whatsapp-webhook/index.ts", "utf8");
+    expect(src).toContain("async function pickAnyDoctor(");
+    expect(src).toContain("nearest_free_time");
+    expect(src).toContain("next_day_with_free_times");
+    expect(src).toContain("other_doctor_offer");
+    expect(src).toContain('if (doctor_id === "any")');
+    expect(src).toContain('if (args.doctor_id === "any")');
+    expect(src).toContain("The nearest time is *<nearest time>* with *<doctor_name>*. Would you like me to book that? Or reply with another time.");
   });
 });

@@ -5,7 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { internalRules, medicalRules } from "../_shared/bot-rules.ts";
 import { appointmentNo, pickPrescription, splitForWhatsApp } from "../_shared/prescription-ids.ts";
 import { BOT_BOOKED_STATUS, PAST_VISIT_STATUSES, statusForPatient, whyNotChangeable } from "../_shared/appointment-status.ts";
-import { bookingDoctorName, bookingDoctorRank, checkSlot, formatMinutes, freeSlotMinutes, istParts, offerByPart, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
+import { bookingDoctorName, bookingDoctorRank, checkSlot, formatMinutes, freeSlotMinutes, istParts, nearestMinute, offerByPart, SLOT_MINUTES, type Busy } from "../_shared/booking-rules.ts";
 import { cleanWhatsAppText } from "../_shared/whatsapp-format.ts";
 import {
   addDays, dateId, dayButtonsContent, daysInBlock, dayLabel, DAY_LIST_QUESTION, DAY_QUESTION, listContent, listVariables,
@@ -39,8 +39,8 @@ const tools = [
   { type: "function", function: { name: "ask_which_day", description: "Show the patient the day buttons (Today, Tomorrow, Specific day). Call this when the doctor is known (or being chosen) but the DAY is not yet known. It sends the question itself, so do NOT write any other text after calling it. If it returns sent:false, ask 'Which *day* would you like?' in text instead.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_doctors", description: "List all available doctors/practitioners.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "find_free_slots", description: "List the free appointment times on one day. doctor_id may be 'any' to check every doctor. part_of_day (optional): morning, afternoon or evening. Use this when the patient has not chosen an exact time.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, part_of_day: { type: "string", description: "morning, afternoon or evening" } }, required: ["doctor_id", "date"] } } },
-  { type: "function", function: { name: "check_doctor_availability", description: "Check whether a doctor can take an appointment at a date/time. Applies every clinic rule (open days, 10:00 AM to 7:15 PM, quarter-hour times, the doctor's hours, no past times, no double booking). If not available it returns the reason and the next free times.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
-  { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient. concern is the patient's primary concern in their own words (saved in the Investigation field).", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, concern: { type: "string" }, service: { type: "string", description: "Optional. Defaults to Consultation." } }, required: ["doctor_id", "date", "time"] } } },
+  { type: "function", function: { name: "check_doctor_availability", description: "Check whether a doctor can take an appointment at a date/time. doctor_id may be 'any' when the patient has no preference: it then picks the first doctor who is free. Applies every clinic rule (open days, 10:00 AM to 7:15 PM, quarter-hour times, the doctor's hours, no past times, no double booking). If not available it returns the reason and the next free times.", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" }, time: { type: "string", description: "HH:MM 24h" } }, required: ["doctor_id", "date", "time"] } } },
+  { type: "function", function: { name: "book_appointment", description: "Book an appointment after confirming with the patient. doctor_id may be 'any' when the patient has no preference. concern is the patient's primary concern in their own words (saved in the Investigation field).", parameters: { type: "object", properties: { doctor_id: { type: "string" }, date: { type: "string" }, time: { type: "string" }, concern: { type: "string" }, service: { type: "string", description: "Optional. Defaults to Consultation." } }, required: ["doctor_id", "date", "time"] } } },
   { type: "function", function: { name: "list_patient_appointments", description: "List patient's upcoming appointments.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_past_appointments", description: "List the patient's last 5 past visits (appointments that were completed, checked in, or confirmed and whose time has passed), most recent first.", parameters: { type: "object", properties: {}, required: [] } } },
   { type: "function", function: { name: "list_my_invoices", description: "List the patient's invoices for their confirmed appointments (newest first, at most 10), each with its number in the list, date and service.", parameters: { type: "object", properties: {}, required: [] } } },
@@ -218,6 +218,66 @@ async function slotsFor(sb: any, doctorId: string, ymd: string, excludeId?: stri
   return { name, free: freeSlotMinutes({ ymd, doctorName: name, busy, now: new Date() }) };
 }
 
+
+type DoctorDay = { id: string; name: string; free: number[] };
+
+/** Free times of every booking doctor on one day, in list order (Vindhya, Punya, Ashwini). */
+async function allDoctorSlots(sb: any, ymd: string, excludeId?: string): Promise<DoctorDay[]> {
+  const docs = (await bookableDoctors(sb)).filter((d: any) => d.id !== excludeId);
+  const rows = await Promise.all(docs.map(async (d: any) => {
+    const r = await slotsFor(sb, d.id, ymd);
+    return r ? { id: d.id as string, name: r.name as string, free: r.free as number[] } : null;
+  }));
+  return rows.filter(Boolean) as DoctorDay[];
+}
+
+/** The free time closest to the asked one across these doctors (ties: the earlier time, then the doctor listed first). */
+function nearestAmong(days: DoctorDay[], requested: number): { minute: number; id: string; name: string } | null {
+  let best: { minute: number; id: string; name: string } | null = null;
+  for (const d of days) {
+    const m = nearestMinute(d.free, requested);
+    if (m === null) continue;
+    if (!best) { best = { minute: m, id: d.id, name: d.name }; continue; }
+    const dist = Math.abs(m - requested), bd = Math.abs(best.minute - requested);
+    if (dist < bd || (dist === bd && m < best.minute)) best = { minute: m, id: d.id, name: d.name };
+  }
+  return best;
+}
+
+/** The first open day after this one on which any doctor has a free time (looks up to 14 days ahead). */
+async function nextDayWithFreeTimes(sb: any, fromYmd: string): Promise<{ date: string; label: string } | null> {
+  for (let i = 1; i <= 14; i++) {
+    const ymd = addDays(fromYmd, i);
+    const noon = istDateTime(ymd, "12:00");
+    if (!noon || istParts(noon).weekday === 0) continue;
+    if ((await allDoctorSlots(sb, ymd)).some((d) => d.free.length)) return { date: ymd, label: longDayLabel(ymd) };
+  }
+  return null;
+}
+
+/**
+ * "Any doctor": the first doctor (Vindhya, Punya, Ashwini) who can take this time. When nobody can, the answer
+ * carries the nearest free time with any doctor, or the next day that has one, so the patient is asked about that.
+ */
+async function pickAnyDoctor(sb: any, ymd: string, start: Date): Promise<{ chosen?: { id: string; name: string }; out?: any }> {
+  const days = await allDoctorSlots(sb, ymd);
+  const fails: { code: string; message: string }[] = [];
+  for (const d of days) {
+    const res = checkSlot({ start, doctorName: d.name, busy: await busyFor(sb, d.id, ymd), now: new Date() });
+    if (res.ok) return { chosen: { id: d.id, name: d.name } };
+    fails.push({ code: res.code, message: res.message });
+  }
+  const minutes = istParts(start).minutes;
+  const general = fails.find((f) => ["closed", "past", "grid", "window"].includes(f.code));
+  if (general) return { out: { available: false, any_doctor: true, reason: general.message, reason_code: general.code, ...offerByPart(general.code, [], minutes) } };
+  const union = [...new Set(days.flatMap((d) => d.free))].sort((a, b) => a - b);
+  const out: any = { available: false, any_doctor: true, reason: "None of our doctors is free at that time.", reason_code: "taken", ...offerByPart("taken", union, minutes) };
+  const near = nearestAmong(days, minutes);
+  if (near) out.nearest_free_time = { time: formatMinutes(near.minute), doctor_name: near.name, doctor_id: near.id };
+  else out.next_day_with_free_times = await nextDayWithFreeTimes(sb, ymd);
+  return { out };
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The AI sometimes passes a doctor's name ("Punya", "Dr. Ashwini") instead of the id. Turn it into the id. */
@@ -266,6 +326,12 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       const { doctor_id, date, time } = args;
       const startDate = istDateTime(date, time);
       if (!startDate) return JSON.stringify({ available: false, reason: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
+      if (doctor_id === "any") {
+        const pick = await pickAnyDoctor(sb, date, startDate);
+        return JSON.stringify(pick.chosen
+          ? { available: true, any_doctor: true, doctor_id: pick.chosen.id, doctor_name: pick.chosen.name, date, time, note: "This doctor was chosen for the patient. Say which doctor, and book with this doctor_id." }
+          : pick.out);
+      }
       const r = await slotsFor(sb, doctor_id, date);
       if (!r) return JSON.stringify({ available: false, reason: "Doctor not found." });
       const busy = await busyFor(sb, doctor_id, date);
@@ -273,18 +339,25 @@ async function executeTool(sb: any, toolName: string, args: any, patientId: stri
       if (res.ok) return JSON.stringify({ available: true, doctor_name: r.name, date, time });
       const out: any = { available: false, reason: res.message, reason_code: res.code, doctor_name: r.name };
       Object.assign(out, offerByPart(res.code, r.free, istParts(startDate).minutes));
-      if (res.code === "doctor_hours") {
-        const others: string[] = [];
-        for (const d of await bookableDoctors(sb)) {
-          if (d.id === doctor_id) continue;
-          const nm = doctorLabel(d);
-          if (checkSlot({ start: startDate, doctorName: nm, busy: await busyFor(sb, d.id, date), now: new Date() }).ok) others.push(nm);
-        }
-        out.other_doctors_free_at_that_time = others;
+      if (res.code === "taken" || res.code === "doctor_hours") {
+        // Another doctor who is free at this very time, or failing that the nearest free time with another doctor.
+        const others = await allDoctorSlots(sb, date, doctor_id);
+        const minutes = istParts(startDate).minutes;
+        const same = others.filter((o) => o.free.includes(minutes));
+        out.other_doctors_free_at_that_time = same.map((o) => o.name);
+        const near = same[0] ? { minute: minutes, id: same[0].id, name: same[0].name } : nearestAmong(others, minutes);
+        if (near) out.other_doctor_offer = { doctor_name: near.name, doctor_id: near.id, time: formatMinutes(near.minute), same_time: near.minute === minutes };
       }
       return JSON.stringify(out);
     }
     case "book_appointment": {
+      if (args.doctor_id === "any") {
+        const when = istDateTime(args.date, args.time);
+        if (!when) return JSON.stringify({ success: false, error: "Please give the date as YYYY-MM-DD and the time as HH:MM." });
+        const pick = await pickAnyDoctor(sb, args.date, when);
+        if (!pick.chosen) return JSON.stringify({ success: false, error: pick.out.reason, ...pick.out });
+        args = { ...args, doctor_id: pick.chosen.id };
+      }
       const { doctor_id, date, time, concern } = args;
       const service = (args.service || "").trim() || "Consultation";
       const startDate = istDateTime(date, time);
@@ -1049,14 +1122,21 @@ You can help patients:
 BOOKING AN APPOINTMENT
 - READ THE WHOLE CHAT, not only the last message. Patients give the details in pieces or all at once, in any order and in very short form. Combine everything said so far and never ask again for something they already told you. Examples: earlier "need an appointment for today" then "Vindya 5.30pm" means Dr. Vindhya Pai, today, 5:30 PM. "Punya tomorrow 4pm acne" gives the doctor, day, time and concern in one go. "Ashwini 11.30" gives doctor and time (the day is today unless an earlier message said otherwise). "9th at 2:15pm pigmentation Vindya" gives all four. Match doctor names loosely (Vindya, Dr Vindya, Pai, Punya, Ashwini). Ask ONLY for what is still missing.
 - From the patient's message, pick out the day, the time, the doctor and the main concern. Ask ONLY for what is missing, one short question at a time. Work out dates from today's date (for example "4th Dec", "tomorrow", "Monday") and send them to the tools as YYYY-MM-DD and HH:MM (24 hour). "afternoon 3" or a bare "3" means 3 PM; "morning 10" means 10 AM.
-- Call list_doctors to get doctor ids. The clinic has exactly these doctors, in this order: Dr. Vindhya Pai, Dr. Punya Suvarna and Dr. Ashwini Ashokan. Always list them in that order and always use their full names. Use the names list_doctors returns, never invent a doctor, and NEVER offer an "any doctor" option.
+- Call list_doctors to get doctor ids. The clinic has exactly these doctors, in this order: Dr. Vindhya Pai, Dr. Punya Suvarna and Dr. Ashwini Ashokan. Always list them in that order and always use their full names. Use the names list_doctors returns and never invent a doctor. When you ask which doctor they would like, offer exactly these four choices as a numbered list:
+1. Dr. Vindhya Pai
+2. Dr. Punya Suvarna
+3. Dr. Ashwini Ashokan
+4. Any doctor (not sure, you choose for me)
+They may answer with a number or a name. If they choose 4, or say any doctor, anyone, no preference, you choose or not sure, use doctor_id "any" with find_free_slots, check_doctor_availability and book_appointment.
 - If they gave an exact time but no doctor: call check_doctor_availability for each doctor at that time and offer the doctors who are free (if only one is free, just propose that one).
 - ASK FOR THE DAY WITH BUTTONS. When you know the doctor (or are about to ask which doctor) and the patient has NOT said which day, first ask for the doctor if needed, then call ask_which_day and write nothing else; it sends the buttons [Today] [Tomorrow] [Specific day]. If they tap Specific day they are asked to type the date as DD/MM/YYYY; read that typed date day first (15/12/2026 is 15 December), check it is a real date, not a Sunday and within the next 30 days, and carry on. The patient's tap arrives as a message like "I would like to come on Friday, 11 December (2026-12-11)": use that date. If they type a date instead, accept it. If ask_which_day returns sent:false, ask "Which *day* would you like?" in text. Bookings are possible from today up to 30 days ahead; beyond that ask them to call the clinic.
-- ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What *time* would you like?" (they may also answer morning, afternoon or evening). Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and name the three doctors, then ask for the time.
+- ASK FOR THE TIME FIRST. Once you know the day and the doctor but not the time, ask "What *time* would you like?" (they may also answer morning, afternoon or evening). Do NOT list times yet. If the message is unclear (for example only "tomorrow afternoon", or only a day), ask which doctor they would like and show the four choices above, then ask for the time.
 - If they give a time and it is free, go ahead and book it (after the concern and confirmation below).
 - If the patient answers with a part of the day ("morning", "afternoon", "evening", "forenoon", "after lunch", "evening time"), that is a request to see the free times: IMMEDIATELY call find_free_slots with the doctor and date you already have and part_of_day set to what they said, then show ALL the free times in that part, one per line, and ask which one they want. Never answer such a message with a general "how can I help" reply. If you offered to show the other parts of the day and they say yes, call find_free_slots for those parts (the doctor and date are in the chat) and show the times. Pass the doctor's id from list_doctors as doctor_id. If they give an exact time instead, use that and carry on as normal.
 - If they ask what times are free, call find_free_slots. If they have not said a part of the day, ask "Morning, afternoon or evening?" first (morning is before 12:00 PM, afternoon 12:00 PM to 3:59 PM, evening 4:00 PM onwards), then show that part one time per line.
 - If the time is not available (already booked, the doctor is off, in the past, or a Sunday): say "Sorry, Dr. <name> is not available at <time>." Then show ONLY the times in free_times_in_requested_part (the morning, afternoon or evening they asked for), one time per line, with the part named, for example "Here are the other *Morning* times with Dr. Ashwini Ashokan:". If other_parts_with_free_slots is not empty, add one short line such as "We also have slots in the *Afternoon* and *Evening*. Would you like to see them?" and show those times only if they say yes (call find_free_slots with part_of_day). If free_times_in_requested_part is empty, say there is nothing left in the <part> and offer the other parts that have room. Morning is before 12:00 PM, afternoon is 12:00 PM to 3:59 PM, evening is 4:00 PM onwards. Then ask which one they would like. If the reason is the doctor's hours, also mention their hours and any other doctors who are free at that time. If the clinic is closed that day, offer the next open day.
+- ANY DOCTOR: when check_doctor_availability returns available true with doctor_name for "any", say "Dr. <doctor_name> is free at that time." and use that doctor in the confirmation below; book with the doctor_id from the result. If nobody is free and the result has nearest_free_time, say "Sorry, none of our doctors is free at <time> on <day>." then "The nearest time is *<nearest time>* with *<doctor_name>*. Would you like me to book that? Or reply with another time." If they say yes, go to the confirmation for that doctor and time. If they say no, show free_times_in_requested_part (all doctors, each time once) one per line and mention other_parts_with_free_slots. If the result has next_day_with_free_times instead (nothing is free that day), say none of our doctors has a free time that day and ask whether to check <that day's label>. If the clinic is closed that day, offer the next open day.
+- If a SPECIFIC doctor's time is taken (or the doctor does not work then) and the result has other_doctor_offer, add one line after the sorry line: "Dr. <doctor_name> is free at that time. Would you like to book with Dr. <doctor_name> instead?" when same_time is true, or "Dr. <doctor_name> is free at <time>. Would you like that instead?" when it is false. Then show the requested doctor's other times as described above, and end with one question: "Which would you like?". Do not do this when changing an existing appointment (the doctor cannot be changed there): ignore other_doctor_offer in that case.
 - If the time is outside our hours (for example 9:00 AM), do not list times. Say we are open from 10:00 AM to 7:15 PM and ask what time within those hours suits them.
 - Before booking, if you do not know the main concern, ask for it: "What is the main concern you would like to see the doctor about?" (for example Acne, Hair fall, Pigmentation, Skin allergy / rash, or their own words; they may skip it). Pass what they say as concern. Do not diagnose.
 - Then confirm using EXACTLY this layout, one detail per line, with a blank line before the question (do not write it as a sentence, and do not mention the service):
