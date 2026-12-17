@@ -165,14 +165,16 @@ export async function improveBlog(b: Blog, s: AgentSettings, fixer: Fixer, onPro
   const log: string[] = [];
   let cur = b;
   let aiError: string | undefined;
-  const tell = (round: number, step: string) => onProgress?.({ round, rounds: MAX_ROUNDS, step, score: seoScore(cur, s), before });
+  // The quality level in Settings decides how many AI rounds are allowed (never more than three).
+  const rounds = Math.max(0, Math.min(MAX_ROUNDS, Math.round(s.improveRounds ?? MAX_ROUNDS)));
+  const tell = (round: number, step: string) => onProgress?.({ round, rounds: Math.max(1, rounds), step, score: seoScore(cur, s), before });
 
   tell(1, "Looking at what is missing");
   const free = ruleFixes(cur, s);
   cur = free.blog;
   log.push(...free.log);
 
-  for (let round = 1; round <= MAX_ROUNDS; round++) {
+  for (let round = 1; round <= rounds; round++) {
     const score = seoScore(cur, s);
     const failing = failingOf(cur, s);
     if (score >= s.targetScore && failing.length === 0) break;

@@ -3,6 +3,10 @@
 // touch the website. It only asks the Lovable AI Gateway for a draft and returns it
 // so a person can read, edit and check it.
 
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { chatWithPolicy, openGuard, TEMPERATURE } from "../_shared/blog-agent-policy.ts";
+import { asKind, draftText, forbiddenIn, rulesForPrompt } from "../_shared/blog-agent-rules.ts";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -60,6 +64,18 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Use POST" }, 405);
 
   try {
+    // Signed-in users only. If the Blog Agent permission helper exists, it must also say yes.
+    const authHeader = req.headers.get("Authorization") ?? "";
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    if (supabaseUrl && anonKey) {
+      const userClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
+      const { data: userData, error: userErr } = await userClient.auth.getUser();
+      if (userErr || !userData?.user) return json({ error: "Please sign in again." }, 401);
+      const { data: allowed, error: rpcErr } = await userClient.rpc("blog_agent_can", { _action: "create" });
+      if (!rpcErr && allowed === false) return json({ error: "You do not have permission to write blogs." }, 403);
+    }
+
     const body = await req.json();
     const title = String(body.title ?? "").slice(0, 200);
     if (!title.trim()) return json({ error: "A title is needed" }, 400);
@@ -73,8 +89,16 @@ Deno.serve(async (req) => {
 
     const biz = business(body);
     const fmt = houseFormat(body);
+    // The fixed rules of the business type and the business's own never-say list go to the writer itself.
+    const kind = asKind(body?.business?.kind);
+    const neverSay = String(body?.business?.neverSay ?? "").trim().slice(0, 300);
+    const industryRules = rulesForPrompt(kind, neverSay);
     const key = Deno.env.get("LOVABLE_API_KEY");
     if (!key) return json({ error: "LOVABLE_API_KEY is not configured" }, 500);
+
+    // The server's limits (this month, this run's cap, runs a day) and its record of what is used.
+    const guard = await openGuard(authHeader, body.mode === "section" ? "write-section" : "write", body.run_id);
+    if (guard.refuse) return json({ error: guard.refuse.message, limit: true }, guard.refuse.status);
 
     // One section only: used by "Write this section with AI" in the editor.
     const sectionMode = body.mode === "section";
@@ -83,6 +107,7 @@ Deno.serve(async (req) => {
 
     const system = `You write blog posts for the website blog of ${biz.name}.
 ${biz.facts}
+${industryRules}
 ${RULES}${FORMATS}
 Style: ${style}. Language: ${language}.
 Words to use where natural: ${useWords || "none"}.
@@ -101,6 +126,7 @@ Give exactly one picture idea for each section (at most 5): idea 1 is the main p
 
     const sectionSystem = `You write one section of a blog post for the website blog of ${biz.name}.
 ${biz.facts}
+${industryRules}
 ${RULES}${FORMATS}
 Style: ${style}. Language: ${language}.
 Words to use where natural: ${useWords || "none"}.
@@ -113,17 +139,13 @@ Sections already in the blog: ${headings.length ? headings.join(" | ") : "none"}
 ${sectionHeading ? `Write the section with this heading: "${sectionHeading}". Keep the heading as given.` : "Choose a clear heading for a new section that is not already covered, and write it."}
 Do not repeat what the other sections cover.`;
 
-    const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "google/gemini-3-flash-preview",
-        messages: [
-          { role: "system", content: sectionMode ? sectionSystem : system },
-          { role: "user", content: sectionMode ? sectionUser : user },
-        ],
-        temperature: 0.5,
-      }),
+    // The model and how creative it is come from the admin's settings, never from the request.
+    const { res, model } = await chatWithPolicy(key, guard.policy, {
+      messages: [
+        { role: "system", content: sectionMode ? sectionSystem : system },
+        { role: "user", content: sectionMode ? sectionUser : user },
+      ],
+      temperature: TEMPERATURE[guard.policy.creativity],
     });
 
     if (!res.ok) {
@@ -134,6 +156,7 @@ Do not repeat what the other sections cover.`;
     }
 
     const data = await res.json();
+    await guard.record({ usage: data?.usage, model });
     const content: string = data?.choices?.[0]?.message?.content ?? "";
     const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/);
     const raw = (fenced ? fenced[1] : content).trim();
@@ -150,7 +173,8 @@ Do not repeat what the other sections cover.`;
     if (sectionMode) {
       const section = { h: sectionHeading || str(parsed?.h, 160), t: str(parsed?.t, 4000), picture: { brief: str(parsed?.picture?.brief, 300), alt: str(parsed?.picture?.alt, 200) } };
       if (!section.t.trim()) return json({ error: "The AI reply was empty. Please try again." }, 502);
-      return json({ section });
+      // The server reads its own output once against the same rules; what it finds is reported, not hidden.
+      return json({ section, warnings: forbiddenIn(draftText({ sections: [section] }), kind, neverSay), usage: data?.usage });
     }
     const draft = {
       intro: str(parsed.intro, 4000),
@@ -160,7 +184,8 @@ Do not repeat what the other sections cover.`;
       pictures: (Array.isArray(parsed.pictures) ? parsed.pictures : []).slice(0, 5).map((p: any) => ({ brief: str(p?.brief, 300), alt: str(p?.alt, 200) })),
     };
     if (!draft.intro || !draft.sections.length) return json({ error: "The AI reply was empty. Please try again." }, 502);
-    return json({ draft });
+    // The server reads its own output once against the same rules; what it finds is reported, not hidden.
+    return json({ draft, warnings: forbiddenIn(draftText({ title, ...draft }), kind, neverSay), usage: data?.usage });
   } catch (e) {
     console.error("blog-agent-write error", e);
     return json({ error: "Something went wrong while writing the blog." }, 500);

@@ -1,0 +1,37 @@
+/* The Blog Agent "Click to Prepare" button: a round gradient button with a bright arc that rolls around its outline. */
+.ba-roll {
+  position: relative;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9999px;
+  overflow: hidden;
+  isolation: isolate;
+  background: rgba(249, 115, 22, 0.22);
+}
+.ba-roll::before {
+  content: "";
+  position: absolute;
+  inset: -150%;
+  z-index: -1;
+  background: conic-gradient(from 0deg, rgba(249, 115, 22, 0) 0deg, rgba(249, 115, 22, 0) 200deg, #fb923c 270deg, #f59e0b 325deg, #fde047 360deg);
+  animation: ba-roll-spin 2.2s linear infinite;
+}
+.ba-roll.is-off {
+  opacity: 0.55;
+}
+.ba-roll.is-off::before {
+  animation-play-state: paused;
+}
+.ba-roll > button {
+  position: relative;
+}
+@keyframes ba-roll-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ba-roll::before {
+    animation: none;
+  }
+}

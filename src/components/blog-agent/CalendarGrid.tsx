@@ -58,7 +58,7 @@ export default function CalendarGrid({ api, onOpenBlog }: { api: BlogAgentApi; o
     }
     for (const b of blogs) {
       if (b.existing || !b.date) continue;
-      if (b.date >= from && b.date <= to) add(b.date, { kind: "blog", label: `${b.status === "Ready" ? "Ready" : "Draft"}: ${b.title}`, blogId: b.id });
+      if (b.date >= from && b.date <= to) add(b.date, { kind: "blog", label: `${b.status}: ${b.title}`, blogId: b.id });
     }
     return map;
   }, [occasions, blogs, from, to, days]);

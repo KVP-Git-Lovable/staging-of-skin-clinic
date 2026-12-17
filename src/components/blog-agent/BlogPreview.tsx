@@ -1,13 +1,14 @@
-import { Fragment, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, useMemo, useState, type CSSProperties } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import "./journal.css";
+import { useThemeFonts } from "./use-theme-fonts";
 import { makeLinker, type LinkSegment } from "./links";
 import { wordCount } from "./seo";
 import type { AgentSettings, Blog, BlogLayout, BlogPicture, BlogTheme } from "./types";
 
 type Linker = (text: string) => LinkSegment[];
-type Mode = "list" | "art";
+export type Mode = "list" | "art";
 
 /** Plain text with collection words turned into (non-navigating) links. */
 function Linked({ text, link }: { text: string; link: Linker }) {
@@ -115,13 +116,15 @@ function Rich({ text, link }: { text: string; link: Linker }) {
 }
 
 /** A picture, or a clear empty slot that says where to add one. */
-function Pic({ p, n, className }: { p?: BlogPicture; n: number; className: string }) {
+function Pic({ p, n, className, reader }: { p?: BlogPicture; n: number; className: string; reader?: boolean }) {
   if (p?.src) {
     return (
       <div className={`im ${className}`} style={{ backgroundImage: `url("${p.src}")` }} role="img" aria-label={p.alt || p.brief || `Picture ${n}`}>
       </div>
     );
   }
+  // As a reader sees it, a slot without a picture simply is not there.
+  if (reader) return null;
   return (
     <div className={`im empty ${className}`} role="img" aria-label={p?.alt || p?.brief || `Picture ${n}`}>
       Picture {n}: {p?.brief || p?.alt || "not chosen yet"}. Choose it with "Change picture" in the Write step.
@@ -138,19 +141,6 @@ function themeVars(t?: BlogTheme): CSSProperties | undefined {
     "--j-head": stack(t.headingFont, "Georgia, serif"), "--j-body": stack(t.bodyFont, "system-ui, sans-serif"),
   };
   return Object.fromEntries(Object.entries(v).filter(([, x]) => x)) as CSSProperties;
-}
-
-/** Loads the website's own Google Fonts while the preview is open. */
-function useThemeFonts(t?: BlogTheme) {
-  useEffect(() => {
-    const names = (t?.googleFonts ?? "").split(",").map((x) => x.trim()).filter((x) => /^[A-Za-z][A-Za-z0-9 -]{1,40}$/.test(x));
-    if (!names.length) return;
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = `https://fonts.googleapis.com/css2?${names.map((n) => `family=${encodeURIComponent(n).replace(/%20/g, "+")}:wght@400;500;600`).join("&")}&display=swap`;
-    document.head.appendChild(link);
-    return () => { link.remove(); };
-  }, [t?.googleFonts]);
 }
 
 /** Today's neutral look, used when the website's layout has not been read. */
@@ -197,6 +187,147 @@ const Nav = ({ name, logo, layout }: { name: string; logo?: string; layout: Blog
   );
 };
 
+/** The blog exactly as the website would show it. Used by the preview window and by the full draft page. */
+export function BlogPreviewBody({ blog, settings, allBlogs, mode, phone, reader = false }: { blog: Blog; settings: AgentSettings; allBlogs: Blog[]; mode: Mode; phone: boolean; reader?: boolean }) {
+  // One linker for the whole page, so first-mention and the most-links rule match the Check step.
+  const link = useMemo(() => makeLinker(blog, settings), [blog, settings]);
+  const introParas = blog.intro.split(/\n\s*\n/).filter((p) => p.trim());
+  const mins = Math.max(1, Math.round(wordCount(blog) / 200));
+  const pics = blog.pictures;
+  const excerpt = (introParas[0] ?? "").slice(0, 170);
+  const others = allBlogs.filter((b) => b.existing && b.id !== blog.id);
+  const layout: BlogLayout = { ...PLAIN_LAYOUT, ...(settings.profile?.layout ?? {}) };
+  const theme = settings.profile?.theme;
+  const bizName = settings.profile?.name || "your business";
+  const label = layout.label;
+
+  return (
+        <div
+      className={`ba-jr${phone ? " phone" : ""}${layout.caps ? " caps" : ""}`}
+      data-testid="blog-preview"
+      data-hero={layout.hero}
+      data-align={layout.align}
+      style={{ ...themeVars(theme), ...layoutVars(layout, theme) }}
+    >
+      {layout.progress && <div className="prog"><i /></div>}
+      <Nav name={settings.profile?.brandWord || settings.profile?.name || "Your business"} logo={/^https:\/\//.test(theme?.logo ?? "") ? theme?.logo : undefined} layout={layout} />
+      {mode === "list" ? (
+        <>
+          <section className="hero0">
+            <h1>{label || "Blog"}</h1>
+            <div className="hl" />
+            {settings.profile?.summary && <p className="lede">{settings.profile.summary}</p>}
+          </section>
+          <section className="grid2">
+            <div className="pc">
+              <span className="nw">New, on top once published</span>
+              <Pic p={pics[0]} n={1} className="" reader={reader} />
+              <p className="eb sm">{mins} min read</p>
+              <h2>{blog.title || "Untitled blog"}</h2>
+              <p className="ex">{excerpt}</p>
+              <span className="more">Read More &rarr;</span>
+            </div>
+            {others.map((b) => (
+              <div className="pc" key={b.id}>
+                <div className="im empty">On your website today</div>
+                <p className="eb sm">5 min read</p>
+                <h2>{b.title}</h2>
+                <p className="ex">{b.intro}</p>
+                <span className="more">Read More &rarr;</span>
+              </div>
+            ))}
+          </section>
+          <p className="note0">Your live site lists the oldest first today. A one-time website change would show the newest first.</p>
+        </>
+      ) : (
+        <>
+          <section className="ar">
+            {layout.hero === "picture-first" && pics[0] && <Pic p={pics[0]} n={1} className="hero first" reader={reader} />}
+            <div className="ttl">
+              {label && <span className="eb">{label}</span>}
+              <h1>{blog.title || "Untitled blog"}</h1>
+              {layout.hero === "plain" && <p className="stl">A guide from {bizName}</p>}
+              {layout.byline && <p className="by">By {bizName} &middot; {mins} min read</p>}
+              {layout.hero === "plain" && <div className="hl" />}
+            </div>
+            {layout.hero !== "picture-first" && pics[0] && <Pic p={pics[0]} n={1} className="hero" reader={reader} />}
+            {introParas.length === 0 ? (
+              <p className="intro">The introduction is empty. Write it in the Write step.</p>
+            ) : (
+              introParas.map((p, i) => (
+                <p className="intro" key={i}>
+                  <Linked text={p} link={link} />
+                </p>
+              ))
+            )}
+          </section>
+          {blog.sections.map((s, i) => (
+            <section className="jsec" key={i}>
+              {layout.numbers && <span className="eb">{String(i + 1).padStart(2, "0")}</span>}
+              <h2>{s.h || "Untitled section"}</h2>
+              {s.t.trim() ? <Rich text={s.t} link={link} /> : <p>This section is empty.</p>}
+              {pics[i + 1] && <Pic p={pics[i + 1]} n={i + 2} className="inline" reader={reader} />}
+            </section>
+          ))}
+          {blog.faq.some((f) => f.q.trim()) && (
+            <section className="jfaq">
+              <span className="eb">FAQ</span>
+              <h2>Questions we hear often</h2>
+              <dl>
+                {blog.faq
+                  .filter((f) => f.q.trim())
+                  .map((f, i) => (
+                    <div key={i}>
+                      <dt>{f.q}</dt>
+                      <dd>{f.a}</dd>
+                    </div>
+                  ))}
+              </dl>
+            </section>
+          )}
+          {layout.related && others.length > 0 && (
+            <section className="rel">
+              <h2>Keep reading</h2>
+              <div className="relg">
+                {others.slice(0, 3).map((b) => (
+                  <div className="pc" key={b.id}>
+                    <div className="im empty">On your website today</div>
+                    <h3>{b.title}</h3>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          {layout.cta && (
+            <section className="band cta">
+              <h2>{layout.cta.title}</h2>
+              <span className="btn">{layout.cta.button || "Contact us"}</span>
+            </section>
+          )}
+          {(settings.profile?.address || settings.profile?.timings) && layout.footer !== "none" && (
+            <section className={`band foot${layout.footer === "dark" ? " dark" : ""}`}>
+              <h2>{layout.cta || layout.footer === "dark" ? bizName : "Come and visit us"}</h2>
+              <div className="vis">
+                {settings.profile?.address && (
+                  <>
+                    <b>Visit Us:</b> {settings.profile.address}
+                    <br />
+                  </>
+                )}
+                {settings.profile?.timings && (
+                  <>
+                    <b>Timings:</b> {settings.profile.timings}
+                  </>
+                )}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function BlogPreview({
   blog,
   settings,
@@ -213,17 +344,6 @@ export default function BlogPreview({
   useThemeFonts(open ? settings.profile?.theme : undefined);
   const [mode, setMode] = useState<Mode>("art");
   const [phone, setPhone] = useState(false);
-  // One linker for the whole page, so first-mention and the most-links rule match the Check step.
-  const link = useMemo(() => makeLinker(blog, settings), [blog, settings]);
-  const introParas = blog.intro.split(/\n\s*\n/).filter((p) => p.trim());
-  const mins = Math.max(1, Math.round(wordCount(blog) / 200));
-  const pics = blog.pictures;
-  const excerpt = (introParas[0] ?? "").slice(0, 170);
-  const others = allBlogs.filter((b) => b.existing && b.id !== blog.id);
-  const layout: BlogLayout = { ...PLAIN_LAYOUT, ...(settings.profile?.layout ?? {}) };
-  const theme = settings.profile?.theme;
-  const bizName = settings.profile?.name || "your business";
-  const label = layout.label;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -243,130 +363,7 @@ export default function BlogPreview({
             Phone width
           </Button>
         </div>
-
-        <div
-          className={`ba-jr${phone ? " phone" : ""}${layout.caps ? " caps" : ""}`}
-          data-testid="blog-preview"
-          data-hero={layout.hero}
-          data-align={layout.align}
-          style={{ ...themeVars(theme), ...layoutVars(layout, theme) }}
-        >
-          {layout.progress && <div className="prog"><i /></div>}
-          <Nav name={settings.profile?.brandWord || settings.profile?.name || "Your business"} logo={/^https:\/\//.test(theme?.logo ?? "") ? theme?.logo : undefined} layout={layout} />
-          {mode === "list" ? (
-            <>
-              <section className="hero0">
-                <h1>{label || "Blog"}</h1>
-                <div className="hl" />
-                {settings.profile?.summary && <p className="lede">{settings.profile.summary}</p>}
-              </section>
-              <section className="grid2">
-                <div className="pc">
-                  <span className="nw">New, on top once published</span>
-                  <Pic p={pics[0]} n={1} className="" />
-                  <p className="eb sm">{mins} min read</p>
-                  <h2>{blog.title || "Untitled blog"}</h2>
-                  <p className="ex">{excerpt}</p>
-                  <span className="more">Read More &rarr;</span>
-                </div>
-                {others.map((b) => (
-                  <div className="pc" key={b.id}>
-                    <div className="im empty">On your website today</div>
-                    <p className="eb sm">5 min read</p>
-                    <h2>{b.title}</h2>
-                    <p className="ex">{b.intro}</p>
-                    <span className="more">Read More &rarr;</span>
-                  </div>
-                ))}
-              </section>
-              <p className="note0">Your live site lists the oldest first today. A one-time website change would show the newest first.</p>
-            </>
-          ) : (
-            <>
-              <section className="ar">
-                {layout.hero === "picture-first" && pics[0] && <Pic p={pics[0]} n={1} className="hero first" />}
-                <div className="ttl">
-                  {label && <span className="eb">{label}</span>}
-                  <h1>{blog.title || "Untitled blog"}</h1>
-                  {layout.hero === "plain" && <p className="stl">A guide from {bizName}</p>}
-                  {layout.byline && <p className="by">By {bizName} &middot; {mins} min read</p>}
-                  {layout.hero === "plain" && <div className="hl" />}
-                </div>
-                {layout.hero !== "picture-first" && pics[0] && <Pic p={pics[0]} n={1} className="hero" />}
-                {introParas.length === 0 ? (
-                  <p className="intro">The introduction is empty. Write it in the Write step.</p>
-                ) : (
-                  introParas.map((p, i) => (
-                    <p className="intro" key={i}>
-                      <Linked text={p} link={link} />
-                    </p>
-                  ))
-                )}
-              </section>
-              {blog.sections.map((s, i) => (
-                <section className="jsec" key={i}>
-                  {layout.numbers && <span className="eb">{String(i + 1).padStart(2, "0")}</span>}
-                  <h2>{s.h || "Untitled section"}</h2>
-                  {s.t.trim() ? <Rich text={s.t} link={link} /> : <p>This section is empty.</p>}
-                  {pics[i + 1] && <Pic p={pics[i + 1]} n={i + 2} className="inline" />}
-                </section>
-              ))}
-              {blog.faq.some((f) => f.q.trim()) && (
-                <section className="jfaq">
-                  <span className="eb">FAQ</span>
-                  <h2>Questions we hear often</h2>
-                  <dl>
-                    {blog.faq
-                      .filter((f) => f.q.trim())
-                      .map((f, i) => (
-                        <div key={i}>
-                          <dt>{f.q}</dt>
-                          <dd>{f.a}</dd>
-                        </div>
-                      ))}
-                  </dl>
-                </section>
-              )}
-              {layout.related && others.length > 0 && (
-                <section className="rel">
-                  <h2>Keep reading</h2>
-                  <div className="relg">
-                    {others.slice(0, 3).map((b) => (
-                      <div className="pc" key={b.id}>
-                        <div className="im empty">On your website today</div>
-                        <h3>{b.title}</h3>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-              {layout.cta && (
-                <section className="band cta">
-                  <h2>{layout.cta.title}</h2>
-                  <span className="btn">{layout.cta.button || "Contact us"}</span>
-                </section>
-              )}
-              {(settings.profile?.address || settings.profile?.timings) && layout.footer !== "none" && (
-                <section className={`band foot${layout.footer === "dark" ? " dark" : ""}`}>
-                  <h2>{layout.cta || layout.footer === "dark" ? bizName : "Come and visit us"}</h2>
-                  <div className="vis">
-                    {settings.profile?.address && (
-                      <>
-                        <b>Visit Us:</b> {settings.profile.address}
-                        <br />
-                      </>
-                    )}
-                    {settings.profile?.timings && (
-                      <>
-                        <b>Timings:</b> {settings.profile.timings}
-                      </>
-                    )}
-                  </div>
-                </section>
-              )}
-            </>
-          )}
-        </div>
+        <BlogPreviewBody blog={blog} settings={settings} allBlogs={allBlogs} mode={mode} phone={phone} />
       </DialogContent>
     </Dialog>
   );

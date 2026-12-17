@@ -18,6 +18,9 @@ export const defaultSettings = (): AgentSettings => ({
   avoidWords: "",
   links: { on: true, max: 5 },
   types: defaultTypes(),
+  pictureMode: "attach",
+  dailyRuns: 5,
+  runCapInr: 5,
 });
 
 export const defaultOccasions = (): Occasion[] => [];

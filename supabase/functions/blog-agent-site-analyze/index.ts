@@ -3,6 +3,7 @@
 // its customers, a tone, topic types and starter blog ideas. It writes nothing, saves nothing
 // and never changes the website. Private and internal web addresses are never fetched.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { DEFAULT_MODEL, openGuard } from "../_shared/blog-agent-policy.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -361,6 +362,10 @@ Deno.serve(async (req) => {
 
     const b = await req.json();
 
+    // The server's limits (this month, this run's cap, runs a day) and its record of what is used.
+    const guard = await openGuard(authHeader, `site-${typeof b.mode === "string" && /^[a-z-]{1,20}$/.test(b.mode) ? b.mode : "analyze"}`, b.run_id);
+    if (guard.refuse) return json({ error: guard.refuse.message, limit: true }, guard.refuse.status);
+
     // Mode "ideas": no website is read. Suggests 8 blog ideas for one topic type of a known business.
     if (b.mode === "ideas") {
       const key = Deno.env.get("LOVABLE_API_KEY");
@@ -387,7 +392,9 @@ Suggest 8 different blog titles for this topic type, each about a clearly differ
         console.error("blog-agent-site-analyze ideas gateway error", r.status, (await r.text()).slice(0, 300));
         return json({ error: "The AI service could not suggest ideas." }, 502);
       }
-      const c: string = (await r.json())?.choices?.[0]?.message?.content ?? "";
+      const rj = await r.json();
+      await guard.record({ usage: rj?.usage, model: DEFAULT_MODEL });
+      const c: string = rj?.choices?.[0]?.message?.content ?? "";
       const raw = (c.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1] ?? c).trim();
       let q: any;
       try { q = JSON.parse(raw); } catch {
@@ -397,6 +404,45 @@ Suggest 8 different blog titles for this topic type, each about a clearly differ
       }
       const ideas = (Array.isArray(q?.ideas) ? q.ideas : []).map((t: unknown) => str(t, 140)).filter(Boolean).slice(0, 8);
       return json({ ideas });
+    }
+
+    // Mode "strategy": no website is read. Suggests the extra profile fields the Blog Agent button uses
+    // (industry type, goal, things never to say). A person confirms or edits them. Competitors are never guessed.
+    if (b.mode === "strategy") {
+      const key = Deno.env.get("LOVABLE_API_KEY");
+      if (!key) return json({ error: "LOVABLE_API_KEY is not configured" }, 500);
+      const ask = `Business: ${str(b.name, 80) || "(not given)"}. ${str(b.summary, 600)}
+Customers: ${str(b.audience, 300) || "(not given)"}
+Facts: ${str(b.facts, 1200) || "(none)"}
+
+Suggest, for a blog-writing agent working for this business:
+- "kind": exactly one of "jewellery", "clinic", "general" (use "clinic" for any health, medical or skin business).
+- "goals": one short sentence on the most likely goal of its blog (for example more showroom visits, more enquiries, more bookings).
+- "neverSay": up to 6 short phrases a blog for this business should never promise or claim, as a comma separated list.
+Return ONLY JSON: {"kind":"general","goals":"","neverSay":""}`;
+      const r = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "google/gemini-3-flash-preview", messages: [{ role: "user", content: ask }], temperature: 0.3 }),
+      });
+      if (!r.ok) {
+        if (r.status === 429) return json({ error: "Too many requests. Please try again in a minute." }, 429);
+        if (r.status === 402) return json({ error: "AI credits are used up. Please add credits." }, 402);
+        console.error("blog-agent-site-analyze strategy gateway error", r.status, (await r.text()).slice(0, 300));
+        return json({ error: "The AI service could not suggest these." }, 502);
+      }
+      const sj = await r.json();
+      await guard.record({ usage: sj?.usage, model: DEFAULT_MODEL });
+      const c: string = sj?.choices?.[0]?.message?.content ?? "";
+      const raw = (c.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1] ?? c).trim();
+      let q: any;
+      try { q = JSON.parse(raw); } catch {
+        const m = raw.match(/\{[\s\S]*\}/);
+        if (!m) return json({ error: "The AI reply could not be read. Please try again." }, 502);
+        q = JSON.parse(m[0]);
+      }
+      const kind = ["jewellery", "clinic", "general"].includes(q?.kind) ? q.kind : "general";
+      return json({ kind, goals: str(q?.goals, 200), neverSay: str(q?.neverSay, 300), usage: sj?.usage });
     }
 
     // Mode "topics": no website is read. Suggests more topic types for a known business.
@@ -421,7 +467,9 @@ Suggest 6 NEW topic types for this business's blog. Each is 2 to 4 words and cov
         console.error("blog-agent-site-analyze topics gateway error", r.status, (await r.text()).slice(0, 300));
         return json({ error: "The AI service could not suggest topics." }, 502);
       }
-      const c: string = (await r.json())?.choices?.[0]?.message?.content ?? "";
+      const rj = await r.json();
+      await guard.record({ usage: rj?.usage, model: DEFAULT_MODEL });
+      const c: string = rj?.choices?.[0]?.message?.content ?? "";
       const raw = (c.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1] ?? c).trim();
       let q: any;
       try { q = JSON.parse(raw); } catch {
@@ -536,7 +584,9 @@ ${pages.map((p) => `--- ${p.url}\n${p.text}`).join("\n\n")}`;
       console.error("blog-agent-site-analyze gateway error", res.status, (await res.text()).slice(0, 300));
       return json({ error: "The AI service could not study the website." }, 502);
     }
-    const content: string = (await res.json())?.choices?.[0]?.message?.content ?? "";
+    const resJson = await res.json();
+    await guard.record({ usage: resJson?.usage, model: DEFAULT_MODEL });
+    const content: string = resJson?.choices?.[0]?.message?.content ?? "";
     const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/);
     const raw = (fenced ? fenced[1] : content).trim();
     let p: any;

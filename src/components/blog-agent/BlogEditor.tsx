@@ -7,12 +7,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
-import { writeSectionWithAi, writeWithAi } from "./ai";
+import { reviewWithAi, writeSectionWithAi, writeWithAi } from "./ai";
+import { openReviewFindings, readyGate, wasReviewed, withReview } from "./gate";
+import { reviewerOn } from "./policy";
+import { qualityItems } from "./quality";
+import { blogText, safetyChecks } from "./safety";
 import BlogPreview from "./BlogPreview";
 import PicturePicker from "./PicturePicker";
 import QualityCard from "./QualityCard";
 import SeoCard from "./SeoCard";
 import { generatePicture, saveBlogPicture } from "./picture-ai";
+import { SafetyChecks, WhyThisTopic } from "./AgentNotes";
+import PictureReview from "./PictureReview";
+import { picturesToReview } from "./pictures";
+import { rulesFor } from "./rules";
 import { businessOf } from "./ai";
 import { findLinks } from "./links";
 import { readiness, seoItems, slugify, wordCount } from "./seo";
@@ -99,14 +107,66 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
     }
   };
 
+  const needApproval = settings.approver === "manager" || rulesFor(settings.profile?.kind).needsApprover;
+  const toReview = picturesToReview(blog);
+  // The Ready check: one place decides whether this blog may be marked Ready or sent for approval.
+  const gate = useMemo(
+    () =>
+      readyGate({
+        problems: ready.problems,
+        score: ready.score,
+        targetScore: settings.targetScore,
+        redWriting: qualityItems(blog, settings).filter((q) => q.level === "red").map((q) => q.title),
+        safetyBad: safetyChecks(blog, settings.profile).filter((c) => c.level === "bad").map((c) => c.text),
+        picturesToReview: toReview,
+        reviewerOn: reviewerOn(settings),
+        reviewed: wasReviewed(blog.checks),
+        openFindings: openReviewFindings(blog.checks, blogText(blog)).length,
+      }),
+    [blog, settings, ready, toReview],
+  );
+  const [reviewing, setReviewing] = useState(false);
+  const askReviewer = async () => {
+    setReviewing(true);
+    try {
+      const findings = await reviewWithAi(blog, settings, api.state.blogs.map((x) => x.title));
+      api.updateBlog(blog.id, { checks: withReview(blog.checks, findings) });
+      const must = findings.filter((f) => f.level === "bad").length;
+      toast({ title: must ? `The AI reviewer found ${must} thing${must > 1 ? "s" : ""} to look at` : "The AI reviewer found nothing unsupported", description: must ? "They are listed under Safety and fact checks." : undefined });
+    } catch (e) {
+      toast({ title: "The AI reviewer could not check this blog", description: e instanceof Error ? e.message : undefined, variant: "destructive" });
+    } finally {
+      setReviewing(false);
+    }
+  };
+  const acceptFinding = (index: number) => api.updateBlog(blog.id, { checks: (blog.checks ?? []).map((c, i) => (i === index ? { ...c, ok: true } : c)) });
+  /** Checks the blog, then moves it on: straight to Ready, or to In Review when a manager approves first. */
   const markReady = () => {
-    if (ready.problems.length) {
-      setStep("check");
-      toast({ title: "Please fix the red items first", variant: "destructive" });
+    if (!gate.ok) {
+      const first = gate.reasons[0];
+      if (first.step !== "publish") setStep(first.step);
+      toast({ title: gate.reasons.length > 1 ? `${gate.reasons.length} things to do before this is ready` : "One thing to do before this is ready", description: first.text, variant: "destructive" });
       return;
     }
-    api.updateBlog(blog.id, { status: "Ready" });
-    toast({ title: "Marked as ready", description: "It stays saved here. Publishing to the website is not connected yet." });
+    const checked = { ...blog.seo, score: ready.score, checkedAt: new Date().toISOString() };
+    if (needApproval) {
+      api.updateBlog(blog.id, { status: "In Review", seo: checked });
+      toast({ title: "Sent for approval", description: "A manager can now approve it. Everyone with access sees it as In Review." });
+    } else {
+      api.updateBlog(blog.id, { status: "Ready", seo: checked });
+      toast({ title: "Marked as ready", description: "It stays saved here. Publishing to the website is not connected yet." });
+    }
+    onBack();
+  };
+  const approve = () => {
+    api.updateBlog(blog.id, { status: "Approved", approvedAt: new Date().toISOString() });
+    toast({ title: "Approved", description: "It is saved as Approved for everyone." });
+    onBack();
+  };
+  const [pubUrl, setPubUrl] = useState(blog.publishedUrl ?? "");
+  const markPublished = () => {
+    api.updateBlog(blog.id, { status: "Published", publishedAt: new Date().toISOString(), publishedUrl: pubUrl.trim() || undefined });
+    toast({ title: "Marked as published", description: "This only records it here. The website is not connected, so nothing was sent." });
     onBack();
   };
 
@@ -120,9 +180,11 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
   /** "Save as draft": saves right now and keeps the blog as a draft. */
   const saveAsDraft = async () => {
     setSaving(true);
-    const r = await api.saveBlogNow({ ...blog, status: "Draft" });
+    const r = await api.saveBlogNow({ ...blog, status: "Draft", seo: { ...blog.seo, score: ready.score, checkedAt: new Date().toISOString() } });
     setSaving(false);
-    if (r.ok) {
+    if (r.ok && r.pending) {
+      toast({ title: "Saved on this computer", description: r.message });
+    } else if (r.ok) {
       setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
       toast({ title: "Saved as draft", description: api.mode === "shared" ? "Everyone with access can see it on any computer." : "Saved in this browser only." });
     } else {
@@ -254,7 +316,7 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
         onPick={(p) => {
           const i = pickFor;
           if (i === null) return;
-          set({ pictures: blog.pictures.map((x, j) => (j === i ? { ...x, src: p.src, source: p.source, alt: x.alt.trim() ? x.alt : (p.alt ?? x.alt), brief: x.brief.trim() ? x.brief : (p.brief ?? x.brief) } : x)) });
+          set({ pictures: blog.pictures.map((x, j) => (j === i ? { ...x, review: x.review ? ("kept" as const) : undefined, suggest: undefined, src: p.src, source: p.source, alt: x.alt.trim() ? x.alt : (p.alt ?? x.alt), brief: x.brief.trim() ? x.brief : (p.brief ?? x.brief) } : x)) });
           toast({ title: "Picture changed" });
         }}
       />
@@ -266,6 +328,8 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
 
       {step === "write" && (
         <div className="space-y-4">
+          <WhyThisTopic blog={blog} />
+          <PictureReview blog={blog} api={api} onChoose={(i) => setPickFor(i)} />
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
               <div>
@@ -462,22 +526,63 @@ export default function BlogEditor({ blog, api, onBack }: { blog: Blog; api: Blo
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className={`rounded-md border p-3 text-sm ${ready.level === "bad" ? "border-destructive text-destructive" : ready.level === "warn" ? "border-amber-400" : "border-green-500"}`}>
-              {ready.level === "bad" && "There are problems to fix first. Open the Check step."}
-              {ready.level === "warn" && `The search score is ${ready.score}. Your target is ${settings.targetScore}. Open the Check step and press Improve with AI to raise it, or mark it ready as it is.`}
-              {ready.level === "ok" && `Search score ${ready.score}. No problems found.`}
+            <div className={`rounded-md border p-3 text-sm ${gate.ok ? "border-green-500" : "border-amber-400"}`} data-testid="ready-check">
+              {gate.ok ? (
+                `Ready check passed. Search score ${ready.score}, no open problems.`
+              ) : (
+                <>
+                  <div className="font-medium">Before this blog can be {needApproval ? "sent for approval" : "marked as ready"}:</div>
+                  <ul className="mt-1 list-disc space-y-1 pl-5">
+                    {gate.reasons.map((r) => (
+                      <li key={r.text}>
+                        {r.text}{" "}
+                        {r.step !== "publish" && <button type="button" className="underline" onClick={() => setStep(r.step)}>Open {r.step === "check" ? "Check" : "Write"}</button>}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </div>
             <div className="space-y-1">
               <Label htmlFor="ba-date">Planned publish date (optional)</Label>
               <Input id="ba-date" type="date" min={todayISO()} value={blog.date ?? ""} onChange={(e) => set({ date: e.target.value })} className="max-w-xs" />
               <p className="text-xs text-muted-foreground">It is only a note for now. Nothing is scheduled on the website.</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={markReady}>Mark as ready</Button>
-              <Button type="button" variant="outline" onClick={() => setStep("check")}>Back: Check</Button>
-              {blog.status === "Ready" && (
-                <Button type="button" variant="ghost" onClick={() => api.updateBlog(blog.id, { status: "Draft" })}>Move back to draft</Button>
+            <SafetyChecks blog={blog} onAccept={acceptFinding} />
+            <div className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm" data-testid="reviewer-box">
+              <div className="min-w-[220px] flex-1">
+                <div className="font-medium">AI reviewer</div>
+                <div className="text-xs text-muted-foreground">
+                  A second AI reads the blog against your business facts and lists anything it cannot support. It changes nothing. Uses a little AI credit.
+                  {wasReviewed(blog.checks) ? " It has read this blog; ask again after big changes." : reviewerOn(settings) ? " It must read this blog once before it can be ready." : ""}
+                </div>
+              </div>
+              <Button type="button" variant="outline" onClick={askReviewer} disabled={reviewing} className="gap-2">
+                {reviewing && <Loader2 className="h-4 w-4 animate-spin" />} {wasReviewed(blog.checks) ? "Ask the AI reviewer again" : "Ask the AI reviewer"}
+              </Button>
+            </div>
+            {toReview > 0 && blog.status === "Draft" && (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+                {toReview} picture{toReview > 1 ? "s" : ""} from the Blog Agent still need{toReview > 1 ? "" : "s"} your decision. Open the Write step to review {toReview > 1 ? "them" : "it"}.
+              </p>
+            )}
+            <div className="space-y-2">
+              {(blog.status === "Ready" || blog.status === "Approved") && (
+                <div className="space-y-1">
+                  <Label htmlFor="ba-puburl">Address of the published blog (optional)</Label>
+                  <Input id="ba-puburl" value={pubUrl} onChange={(e) => setPubUrl(e.target.value)} placeholder="https://" className="max-w-md" />
+                  <p className="text-xs text-muted-foreground">Only a note for the team. Pressing the button below sends nothing to the website.</p>
+                </div>
               )}
+              <div className="flex flex-wrap gap-2">
+                {blog.status === "Draft" && <Button type="button" onClick={markReady} disabled={!gate.ok} data-testid="mark-ready">{needApproval ? "Send for approval" : "Mark as ready"}</Button>}
+                {blog.status === "In Review" && <Button type="button" onClick={approve}>Approve</Button>}
+                {(blog.status === "Ready" || blog.status === "Approved") && <Button type="button" onClick={markPublished}>Mark as published</Button>}
+                <Button type="button" variant="outline" onClick={() => setStep("check")}>Back: Check</Button>
+                {blog.status !== "Draft" && (
+                  <Button type="button" variant="ghost" onClick={() => api.updateBlog(blog.id, { status: "Draft", approvedAt: undefined, publishedAt: undefined })}>Move back to draft</Button>
+                )}
+              </div>
             </div>
           </CardContent>
         </Card>

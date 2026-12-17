@@ -3,6 +3,7 @@
 // the website. It asks the Lovable AI Gateway for an image and returns it, so a person
 // can look at it and decide whether to use it.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { openGuard } from "../_shared/blog-agent-policy.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -69,6 +70,10 @@ Deno.serve(async (req) => {
     const key = Deno.env.get("LOVABLE_API_KEY");
     if (!key) return json({ error: "LOVABLE_API_KEY is not configured" }, 500);
 
+    // The server's limits (this month, this run's cap, runs a day) and its record of what is used.
+    const guard = await openGuard(authHeader, "picture", body.run_id);
+    if (guard.refuse) return json({ error: guard.refuse.message, limit: true }, guard.refuse.status);
+
     const override = Deno.env.get("BLOG_AGENT_IMAGE_MODEL");
     const models = [...(override ? [override] : []), ...MODELS[quality]];
     const prompt = `${styleFor(body.business)}\nBlog title (for context only): ${title || "n/a"}\nThe picture should show: ${brief}`;
@@ -87,8 +92,12 @@ Deno.serve(async (req) => {
         console.error("blog-agent-picture gateway error", model, res.status, (await res.text()).slice(0, 300));
         continue; // this model may not be available; try the next one
       }
-      const image = extractImage(await res.json());
-      if (image) return json({ image, model });
+      const picJson = await res.json();
+      const image = extractImage(picJson);
+      if (image) {
+        await guard.record({ images: 1, picQuality: quality, model });
+        return json({ image, model, usage: picJson?.usage });
+      }
       console.error("blog-agent-picture: no image in reply from", model);
     }
     return json({ error: `The AI service could not make a picture (last status ${lastStatus || "none"}). Please try again.` }, 502);

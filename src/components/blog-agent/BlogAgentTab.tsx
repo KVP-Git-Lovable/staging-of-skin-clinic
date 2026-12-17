@@ -2,10 +2,17 @@ import { useState } from "react";
 import { Bot, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import AllBlogsView from "./AllBlogsView";
 import BlogEditor from "./BlogEditor";
+import DraftPage from "./DraftPage";
+import HowItWorks from "./HowItWorks";
+import { useAgentRun } from "./use-agent-run";
+import { usePolicy } from "./use-policy";
 import CalendarView from "./CalendarView";
 import HomeView from "./HomeView";
+import RunsView from "./RunsView";
 import SettingsView from "./SettingsView";
+import { ConflictDialog, OfflineBanner, SaveIndicator } from "./SyncBar";
 import { useBlogAgentState } from "./store";
 import type { Blog } from "./types";
 
@@ -20,17 +27,31 @@ function downloadBackup(blogs: Blog[]) {
 }
 
 /**
- * The "Blog Agent" tab inside Website Configurator.
- * Phase 1: write, check and keep blogs here. It does not publish to the website,
- * and it changes no other setting in Website Configurator.
+ * The Blog Agent (Communications Center > Blog Agent).
+ * Write, check and keep blogs here. It does not publish to the website,
+ * and it changes nothing else in the app.
  */
 export default function BlogAgentTab() {
   const api = useBlogAgentState();
+  const policyApi = usePolicy();
+  const agent = useAgentRun(api, policyApi.policy, policyApi.refreshMonth);
   const [openId, setOpenId] = useState<string | null>(null);
+  // How a blog is opened: as a page that looks like the published blog, or in the editor.
+  const [view, setView] = useState<"preview" | "edit">("edit");
+  const [allBlogs, setAllBlogs] = useState(false);
+  const editBlog = (id: string) => {
+    setView("edit");
+    setOpenId(id);
+  };
+  const previewBlog = (id: string) => {
+    setView("preview");
+    setOpenId(id);
+  };
   const open = openId ? api.state.blogs.find((b) => b.id === openId) : undefined;
 
   return (
     <div className="space-y-6 p-4 md:p-6">
+      <HowItWorks />
       <div className="flex flex-col gap-1">
         <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
           <Bot className="h-6 w-6 text-primary" />
@@ -58,7 +79,7 @@ export default function BlogAgentTab() {
           </div>
           <p>
             {api.reason === "no-permission"
-              ? "Why: your login does not have permission for the shared storage. Ask an admin to give you the Website Configurator permission."
+              ? "Why: your login does not have permission for the shared storage. Ask an admin to give your role the Communications Center permission."
               : "Why: the shared storage is not set up yet. In Lovable, apply the two Blog Agent database steps (the blog tables and the pictures storage)."}{" "}
             Once that is done, reload this page. A button will then offer to move the drafts saved in this browser into the shared database.
           </p>
@@ -71,26 +92,46 @@ export default function BlogAgentTab() {
         </div>
       )}
       {api.mode === "shared" && (
-        <p className="text-xs text-muted-foreground">Saved in the shared database. Everyone with access sees the same blogs on any computer. Nothing is deleted automatically.</p>
+        <div className="space-y-2">
+          <OfflineBanner api={api} />
+          <SaveIndicator api={api} />
+          <ConflictDialog api={api} />
+        </div>
       )}
 
-      {api.mode !== "loading" && api.mode !== "error" && (open ? (
-        <BlogEditor key={open.id} blog={open} api={api} onBack={() => setOpenId(null)} />
+      {api.mode !== "loading" && api.mode !== "error" && (open && view === "preview" ? (
+        <DraftPage key={open.id} blog={open} api={api} onBack={() => setOpenId(null)} onEdit={() => setView("edit")} />
+      ) : open ? (
+        <BlogEditor
+          key={open.id}
+          blog={open}
+          api={api}
+          onBack={() => {
+            setOpenId(null);
+            setAllBlogs(false);
+          }}
+        />
+      ) : allBlogs ? (
+        <AllBlogsView api={api} onBack={() => setAllBlogs(false)} onOpen={editBlog} onPreview={previewBlog} />
       ) : (
         <Tabs defaultValue="home">
           <TabsList>
             <TabsTrigger value="home">Home</TabsTrigger>
             <TabsTrigger value="calendar">Calendar</TabsTrigger>
+            <TabsTrigger value="runs">Runs</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
           </TabsList>
           <TabsContent value="home" className="mt-4">
-            <HomeView api={api} onOpen={setOpenId} />
+            <HomeView api={api} agent={agent} onOpen={editBlog} onPreview={previewBlog} onShowAll={() => setAllBlogs(true)} />
           </TabsContent>
           <TabsContent value="calendar" className="mt-4">
-            <CalendarView api={api} onOpenBlog={setOpenId} />
+            <CalendarView api={api} onOpenBlog={editBlog} />
+          </TabsContent>
+          <TabsContent value="runs" className="mt-4">
+            <RunsView api={api} onPreview={previewBlog} />
           </TabsContent>
           <TabsContent value="settings" className="mt-4">
-            <SettingsView api={api} />
+            <SettingsView api={api} policyApi={policyApi} />
           </TabsContent>
         </Tabs>
       ))}

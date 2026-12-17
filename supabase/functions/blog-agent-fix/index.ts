@@ -2,6 +2,7 @@
 // New function. It reads nothing from the database, writes nothing, and does not touch the
 // website. It returns a list of suggested edits; the app checks them before applying any.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { chatWithPolicy, openGuard } from "../_shared/blog-agent-policy.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -50,6 +51,10 @@ Deno.serve(async (req) => {
     const key = Deno.env.get("LOVABLE_API_KEY");
     if (!key) return json({ error: "LOVABLE_API_KEY is not configured" }, 500);
 
+    // The server's limits (this month, this run's cap, runs a day) and its record of what is used.
+    const guard = await openGuard(authHeader, "fix", b.run_id);
+    if (guard.refuse) return json({ error: guard.refuse.message, limit: true }, guard.refuse.status);
+
     const system = `You edit blog posts for ${bizName} so their search checklist score improves. You make the SMALLEST edits that fix the failing checks. You never rewrite a whole blog.
 ${bizFacts}
 Rules you must follow:
@@ -86,18 +91,17 @@ ${pics || "(none)"}
 Failing checks to fix:
 ${failing}`;
 
-    const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "google/gemini-3-flash-preview", messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 0.3 }),
-    });
+    // Small, careful edits: the model is the admin's choice, the low creativity is fixed.
+    const { res, model } = await chatWithPolicy(key, guard.policy, { messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 0.3 });
     if (!res.ok) {
       if (res.status === 429) return json({ error: "Too many requests. Please try again in a minute." }, 429);
       if (res.status === 402) return json({ error: "AI credits are used up. Please add credits." }, 402);
       console.error("blog-agent-fix gateway error", res.status, (await res.text()).slice(0, 300));
       return json({ error: "The AI service could not suggest fixes." }, 502);
     }
-    const content: string = (await res.json())?.choices?.[0]?.message?.content ?? "";
+    const fixJson = await res.json();
+    await guard.record({ usage: fixJson?.usage, model });
+    const content: string = fixJson?.choices?.[0]?.message?.content ?? "";
     const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/);
     const raw = (fenced ? fenced[1] : content).trim();
     let p: any;
@@ -117,7 +121,7 @@ ${failing}`;
       faq: arr(p?.faq).slice(0, 6).map((f: any) => ({ q: str(f?.q, 200), a: str(f?.a, 800) })),
       alts: arr(p?.alts).slice(0, 8).map((a: any) => ({ index: Number(a?.index), alt: str(a?.alt, 200) })),
     };
-    return json({ patch });
+    return json({ patch, usage: fixJson?.usage });
   } catch (e) {
     console.error("blog-agent-fix error", e);
     return json({ error: "Something went wrong while improving the blog." }, 500);

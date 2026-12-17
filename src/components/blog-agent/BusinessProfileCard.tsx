@@ -8,7 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import { analyseWebsite, type SiteResult } from "./site-learn";
 import type { BlogAgentApi } from "./store";
-import type { AgentSettings, BusinessProfile, Occasion } from "./types";
+import { suggestStrategy } from "./research";
+import type { AgentSettings, BusinessProfile, IndustryKind, Occasion } from "./types";
 
 const blank: BusinessProfile = { url: "", name: "", summary: "", audience: "", tone: "", facts: "", address: "", timings: "" };
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "type";
@@ -34,6 +35,7 @@ export default function BusinessProfileCard({ api }: { api: BlogAgentApi }) {
   const [err, setErr] = useState("");
   const [res, setRes] = useState<SiteResult | null>(null);
   const [undo, setUndo] = useState<{ profile?: BusinessProfile; types: AgentSettings["types"]; occasions: Occasion[] } | null>(null);
+  const [stratBusy, setStratBusy] = useState(false);
   const [linksText, setLinksText] = useState(() => linksToText(p.links));
   const [blogsText, setBlogsText] = useState(() => blogsToText(p.knownBlogs));
 
@@ -115,6 +117,20 @@ export default function BusinessProfileCard({ api }: { api: BlogAgentApi }) {
     toast({ title: "Set-up undone" });
   };
 
+  /** Asks the AI for the Blog Agent button's extra fields. It fills only what is still empty; a person confirms. */
+  const suggest = async () => {
+    setStratBusy(true);
+    try {
+      const r = await suggestStrategy({ name: p.name, summary: p.summary, audience: p.audience, facts: p.facts });
+      set({ kind: p.kind ?? r.kind, goals: p.goals?.trim() ? p.goals : r.goals, neverSay: p.neverSay?.trim() ? p.neverSay : r.neverSay });
+      toast({ title: "Suggestions added", description: "Please read them and change anything that is not right." });
+    } catch (e) {
+      toast({ title: "Could not suggest these", description: e instanceof Error ? e.message : "Please try again.", variant: "destructive" });
+    } finally {
+      setStratBusy(false);
+    }
+  };
+
   const first = !s.profile?.summary;
   return (
     <Card data-testid="business-profile">
@@ -152,6 +168,28 @@ export default function BusinessProfileCard({ api }: { api: BlogAgentApi }) {
             <div className="space-y-1">
               <Label htmlFor="bp-facts">Facts the writer may use, and rules it must follow</Label>
               <Textarea id="bp-facts" rows={4} value={p.facts ?? ""} onChange={(e) => set({ facts: e.target.value })} placeholder="What you sell or offer, and anything the writer must never claim. The AI will not go beyond this." />
+            </div>
+            <div className="space-y-3 rounded-md border p-3" data-testid="strategy">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-medium">For the Blog Agent button</div>
+                <Button type="button" size="sm" variant="outline" disabled={stratBusy || !p.name.trim() || !p.summary.trim()} onClick={suggest}>
+                  {stratBusy ? "Thinking…" : "Suggest these for me"}
+                </Button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor="bp-kind">Type of business (picks the safety rules)</Label>
+                  <select id="bp-kind" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={p.kind ?? "general"} onChange={(e) => set({ kind: e.target.value as IndustryKind })}>
+                    <option value="jewellery">Jewellery</option>
+                    <option value="clinic">Clinic or health</option>
+                    <option value="general">Other business</option>
+                  </select>
+                </div>
+                <div className="space-y-1"><Label htmlFor="bp-goals">What the blog is for</Label><Input id="bp-goals" value={p.goals ?? ""} onChange={(e) => set({ goals: e.target.value })} placeholder="For example: more showroom visits" /></div>
+              </div>
+              <div className="space-y-1"><Label htmlFor="bp-comp">Competitors (names you want the agent to know)</Label><Input id="bp-comp" value={p.competitors ?? ""} onChange={(e) => set({ competitors: e.target.value })} placeholder="Only what you enter. The agent never guesses competitors." /></div>
+              <div className="space-y-1"><Label htmlFor="bp-never">Never say or promise (separate with commas)</Label><Input id="bp-never" value={p.neverSay ?? ""} onChange={(e) => set({ neverSay: e.target.value })} placeholder="For example: lowest price, guaranteed returns" /></div>
+              <p className="text-xs text-muted-foreground">The agent suggests; you confirm. These are used by the Blog Agent button only when you press it.</p>
             </div>
             <div className="space-y-1">
               <Label htmlFor="bp-links">Words that link to your pages (word | /page | label)</Label>
