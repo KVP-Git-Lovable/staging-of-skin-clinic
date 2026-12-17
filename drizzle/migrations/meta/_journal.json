@@ -302,6 +302,13 @@
       "when": 1796647530575,
       "tag": "0042_20261203090000_create_blog_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797490944423,
+      "tag": "0043_blog_agent_upgrade",
+      "breakpoints": true
     }
   ]
 }

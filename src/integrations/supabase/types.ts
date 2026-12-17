@@ -749,6 +749,8 @@ export type Database = {
       }
       blog_agent_blogs: {
         Row: {
+          approved_at: string | null
+          checks: Json | null
           created_at: string
           created_by: string | null
           faq: NonNullable<Json>
@@ -757,15 +759,23 @@ export type Database = {
           no_link: NonNullable<Json>
           pictures: NonNullable<Json>
           planned_date: string | null
+          published_at: string | null
+          published_url: string | null
+          research: Json | null
+          run_id: string | null
           sections: NonNullable<Json>
           seo: NonNullable<Json>
           status: string
           title: string
           type: string
           updated_at: string
+          updated_by: string | null
+          version: number
         }
         ComputedFields: never
         Insert: {
+          approved_at?: string | null
+          checks?: Json | null
           created_at?: string
           created_by?: string | null
           faq?: NonNullable<Json>
@@ -774,14 +784,22 @@ export type Database = {
           no_link?: NonNullable<Json>
           pictures?: NonNullable<Json>
           planned_date?: string | null
+          published_at?: string | null
+          published_url?: string | null
+          research?: Json | null
+          run_id?: string | null
           sections?: NonNullable<Json>
           seo?: NonNullable<Json>
           status?: string
           title?: string
           type?: string
           updated_at?: string
+          updated_by?: string | null
+          version?: number
         }
         Update: {
+          approved_at?: string | null
+          checks?: Json | null
           created_at?: string
           created_by?: string | null
           faq?: NonNullable<Json>
@@ -790,12 +808,18 @@ export type Database = {
           no_link?: NonNullable<Json>
           pictures?: NonNullable<Json>
           planned_date?: string | null
+          published_at?: string | null
+          published_url?: string | null
+          research?: Json | null
+          run_id?: string | null
           sections?: NonNullable<Json>
           seo?: NonNullable<Json>
           status?: string
           title?: string
           type?: string
           updated_at?: string
+          updated_by?: string | null
+          version?: number
         }
         Relationships: []
       }
@@ -813,6 +837,8 @@ export type Database = {
           region: string
           until: string | null
           updated_at: string
+          updated_by: string | null
+          version: number
           yearly: boolean
         }
         ComputedFields: never
@@ -829,6 +855,8 @@ export type Database = {
           region?: string
           until?: string | null
           updated_at?: string
+          updated_by?: string | null
+          version?: number
           yearly?: boolean
         }
         Update: {
@@ -844,7 +872,55 @@ export type Database = {
           region?: string
           until?: string | null
           updated_at?: string
+          updated_by?: string | null
+          version?: number
           yearly?: boolean
+        }
+        Relationships: []
+      }
+      blog_agent_runs: {
+        Row: {
+          created_at: string
+          draft_ids: NonNullable<Json>
+          error: string | null
+          finished_at: string | null
+          id: string
+          mode: string
+          started_by: string | null
+          status: string
+          steps: NonNullable<Json>
+          topics: NonNullable<Json>
+          updated_at: string
+          usage: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          draft_ids?: NonNullable<Json>
+          error?: string | null
+          finished_at?: string | null
+          id?: string
+          mode?: string
+          started_by?: string | null
+          status?: string
+          steps?: NonNullable<Json>
+          topics?: NonNullable<Json>
+          updated_at?: string
+          usage?: NonNullable<Json>
+        }
+        Update: {
+          created_at?: string
+          draft_ids?: NonNullable<Json>
+          error?: string | null
+          finished_at?: string | null
+          id?: string
+          mode?: string
+          started_by?: string | null
+          status?: string
+          steps?: NonNullable<Json>
+          topics?: NonNullable<Json>
+          updated_at?: string
+          usage?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -853,20 +929,69 @@ export type Database = {
           created_at: string
           key: string
           updated_at: string
+          updated_by: string | null
           value: NonNullable<Json>
+          version: number
         }
         ComputedFields: never
         Insert: {
           created_at?: string
           key: string
           updated_at?: string
+          updated_by?: string | null
           value: NonNullable<Json>
+          version?: number
         }
         Update: {
           created_at?: string
           key?: string
           updated_at?: string
+          updated_by?: string | null
           value?: NonNullable<Json>
+          version?: number
+        }
+        Relationships: []
+      }
+      blog_agent_usage: {
+        Row: {
+          cost_inr: number
+          created_at: string
+          fn: string
+          guessed: boolean
+          id: string
+          images: number
+          model: string | null
+          run_id: string | null
+          tokens_in: number
+          tokens_out: number
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          cost_inr?: number
+          created_at?: string
+          fn: string
+          guessed?: boolean
+          id?: string
+          images?: number
+          model?: string | null
+          run_id?: string | null
+          tokens_in?: number
+          tokens_out?: number
+          user_id?: string | null
+        }
+        Update: {
+          cost_inr?: number
+          created_at?: string
+          fn?: string
+          guessed?: boolean
+          id?: string
+          images?: number
+          model?: string | null
+          run_id?: string | null
+          tokens_in?: number
+          tokens_out?: number
+          user_id?: string | null
         }
         Relationships: []
       }
@@ -8669,6 +8794,23 @@ export type Database = {
         Returns: undefined
       }
       blog_agent_can: { Args: { _action: string }; Returns: boolean }
+      blog_agent_month_spend: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          calls: number
+          inr: number
+          runs: number
+        }[]
+      }
+      blog_agent_usage_totals: {
+        Args: { _run_id: string }
+        Returns: {
+          month_inr: number
+          other_runs_today: number
+          run_inr: number
+          run_started: boolean
+        }[]
+      }
       can_manage_feedback_rca: {
         Args: Record<PropertyKey, never>
         Returns: boolean
