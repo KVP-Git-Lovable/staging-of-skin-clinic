@@ -1,10 +1,11 @@
 import { fixWithAi, reviewWithAi, writeWithAi } from "./ai";
 import { insertRun, updateRun } from "./api";
 import { blankBlog } from "./blogs";
-import { inr, UsageMeter } from "./cost";
+import { inr, RATES, UsageMeter } from "./cost";
 import { withReview } from "./gate";
 import { improveBlog } from "./improve";
 import { selectTopics, type Opportunity } from "./pick";
+import { aiSkipNote, type AiSkip } from "./picture-plan";
 import { MAX_AI_PICTURES, planPictures, websitePictures } from "./pictures";
 import { aiKnowledgeSource, type ResearchSource } from "./research";
 import { isLimitMessage, reviewerOn } from "./policy";
@@ -124,17 +125,25 @@ export async function runBlogAgent(o: RunOptions): Promise<AgentRun> {
     let aiMade = 0;
     let webMade = 0;
     let needPhoto = 0;
+    const aiSkipped: Partial<Record<AiSkip, number>> = {};
+    let pictureInr = 0;
+    let maxAi = MAX_AI_PICTURES;
     for (let i = 0; i < drafts.length; i++) {
       const api = o.getApi();
+      const quality = api.state.settings.picQuality ?? "standard";
+      pictureInr = Math.round((RATES.imageUsd[quality] ?? RATES.imageUsd.standard) * RATES.usdToInr * 100) / 100;
+      maxAi = Math.max(0, Math.min(MAX_AI_PICTURES, api.state.settings.maxAiPictures ?? MAX_AI_PICTURES));
+      const priceOfOne = pictureInr;
       const plan = await planPictures(drafts[i], {
         profile,
         pool,
         used,
         mode: o.mode,
         pictureMode: api.state.settings.pictureMode ?? "attach",
-        quality: api.state.settings.picQuality ?? "standard",
-        aiLeft: () => Math.max(0, Math.min(MAX_AI_PICTURES, api.state.settings.maxAiPictures ?? MAX_AI_PICTURES)) - aiMade,
-        overCap,
+        quality,
+        aiLeft: () => maxAi - aiMade,
+        // An AI picture is made only if it still fits under the cap, so the cap is never passed by a picture.
+        canAfford: () => meter.estimateInr + priceOfOne <= o.capInr,
         meter,
         onAi: () => {
           aiMade += 1;
@@ -142,12 +151,16 @@ export async function runBlogAgent(o: RunOptions): Promise<AgentRun> {
       });
       webMade += plan.website;
       needPhoto += plan.needPhoto;
+      for (const [k, v] of Object.entries(plan.aiSkipped) as Array<[AiSkip, number]>) aiSkipped[k] = (aiSkipped[k] ?? 0) + v;
       drafts[i] = { ...drafts[i], pictures: plan.pictures };
       const pics = plan.pictures;
       api.updateBlog(drafts[i].id, (b) => ({ ...b, pictures: pics }));
       await sync();
     }
-    await end(`${webMade} from your website, ${aiMade} made with AI${o.mode === "quick" ? " (Quick mode makes none)" : ""}, ${needPhoto} need a photo from you. All wait for your review.`);
+    await end(
+      `${aiMade} made with AI${o.mode === "quick" ? " (Quick mode makes none)" : ""}, ${webMade} from your website, ${needPhoto} need a photo from you. All wait for your review.` +
+        (o.mode === "deep" ? aiSkipNote(aiSkipped, { capInr: o.capInr, pictureInr, maxAiPictures: maxAi }) : ""),
+    );
 
     await begin("Checking and improving");
     let skipped = false;

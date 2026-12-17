@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { toast } from "@/hooks/use-toast";
 import { fetchRuns } from "./api";
-import { defaultPolicy, withinLimits, type AgentPolicy } from "./policy";
+import { deepModeAdvice } from "./picture-plan";
+import { defaultPolicy, estimateRun, levelOf, pictureInr, withinLimits, type AgentPolicy } from "./policy";
 import { runBlogAgent } from "./run";
 import type { BlogAgentApi } from "./store";
 import type { AgentRun } from "./types";
@@ -50,7 +51,19 @@ export function useAgentRun(api: BlogAgentApi, policy: AgentPolicy = defaultPoli
   const stop = () => {
     stopRef.current = true;
   };
-  return { mode, setMode, cap, run, busy, note, start, stop };
+  // What Deep mode can do with the current cap and quality level, shown beside the Mode choice.
+  const level = policy.levels[levelOf(settings)];
+  const picQuality = settings.picQuality ?? level.picQuality;
+  const deepAdvice =
+    mode === "deep"
+      ? deepModeAdvice({
+          capInr: cap,
+          pictureInr: pictureInr(picQuality, policy.rates),
+          maxAiPictures: Math.max(0, Math.min(4, settings.maxAiPictures ?? level.maxAiPictures)),
+          writingInr: estimateRun(level, policy.rates).quickInr,
+        })
+      : null;
+  return { mode, setMode, cap, run, busy, note, start, stop, deepAdvice };
 }
 export type AgentRunApi = ReturnType<typeof useAgentRun>;
 

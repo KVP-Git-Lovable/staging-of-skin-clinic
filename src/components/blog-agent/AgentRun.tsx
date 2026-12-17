@@ -14,7 +14,7 @@ const sel = "h-10 rounded-md border border-input bg-background px-3 text-sm";
 
 /** The "Blog Agent" button: researches, picks topics, writes drafts with pictures, and saves them. Never publishes. */
 export default function AgentRunCard({ api, agent, onOpen }: { api: BlogAgentApi; agent: AgentRunApi; onOpen: (id: string) => void }) {
-  const { mode, setMode, cap, run, busy, note, start, stop } = agent;
+  const { mode, setMode, cap, run, busy, note, start, stop, deepAdvice } = agent;
   const settings = api.state.settings;
   const hasProfile = !!settings.profile?.name?.trim();
 
@@ -40,7 +40,7 @@ export default function AgentRunCard({ api, agent, onOpen }: { api: BlogAgentApi
             <Label htmlFor="ar-mode">Mode</Label>
             <select id="ar-mode" className={sel} value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as "quick" | "deep")}>
               <option value="quick">Quick (your website pictures only)</option>
-              <option value="deep">Deep (also makes AI pictures for general scenes)</option>
+              <option value="deep">Deep (AI pictures for general scenes)</option>
             </select>
           </div>
           <p className="min-w-[220px] flex-1 pb-2 text-sm text-muted-foreground" data-testid="cap-note">
@@ -65,7 +65,19 @@ export default function AgentRunCard({ api, agent, onOpen }: { api: BlogAgentApi
             )}
           </div>
         </div>
-        <p className="text-xs text-muted-foreground">The cap is an estimate. The run stops starting paid steps once it is reached, and finished drafts are always kept. Deep mode pictures cost about ₹6 each, so Deep mode needs a higher cap.</p>
+        {deepAdvice && (
+          <p
+            className={deepAdvice.level === "warn" ? "rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" : "rounded-md border p-3 text-sm text-muted-foreground"}
+            role={deepAdvice.level === "warn" ? "alert" : "status"}
+            data-testid="deep-advice"
+          >
+            {deepAdvice.text}
+          </p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          The cap is an estimate. The run stops starting paid steps once it is reached, and finished drafts are always kept.
+          {mode === "deep" ? " Deep mode makes an AI picture for each general scene. Products, people and anything that must be real always use your own photos." : ""}
+        </p>
         {note && <p className="text-sm text-muted-foreground" role="status">{note}</p>}
 
         {run && (

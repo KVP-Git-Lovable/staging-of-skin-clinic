@@ -1,6 +1,7 @@
 import type { UsageMeter } from "./cost";
 import { findPagePictures, type PagePicture } from "./page-pictures";
 import { generatePicture, saveBlogPicture } from "./picture-ai";
+import { choosePictureSource, type AiSkip } from "./picture-plan";
 import { rulesFor } from "./rules";
 import { tokens } from "./topics";
 import type { Blog, BlogPicture, BusinessProfile } from "./types";
@@ -41,13 +42,16 @@ export interface PicturePlan {
   website: number;
   ai: number;
   needPhoto: number;
+  /** Slots that could have had an AI picture but did not, by reason. */
+  aiSkipped: Partial<Record<AiSkip, number>>;
 }
 
 /**
- * Decides, for each picture slot of a draft, where its picture comes from:
- * the company's own website pictures first; AI only for general scenes (never for products, people
- * or anything the industry rules say must be real) and only in Deep mode within the cap.
- * Every picture is marked "review". In "suggest" mode it is kept aside until a person adds it.
+ * Decides, for each picture slot of a draft, where its picture comes from (the rule is in
+ * picture-plan.ts). Quick mode: the company's own website pictures. Deep mode: an AI picture for
+ * every general scene, within the run's limit and spending cap, with a website picture as the
+ * fallback. Products, people and anything else the industry rules say must be real are never made
+ * by AI. Every picture is marked "review". In "suggest" mode it is kept aside until a person adds it.
  */
 export async function planPictures(
   blog: Blog,
@@ -59,14 +63,15 @@ export async function planPictures(
     pictureMode: "attach" | "suggest";
     quality: "fast" | "standard" | "premium";
     aiLeft: () => number;
-    overCap: () => boolean;
+    /** True when one more AI picture still fits under the run's spending cap. */
+    canAfford: () => boolean;
     meter: UsageMeter;
     onAi?: () => void;
   },
 ): Promise<PicturePlan> {
   const real = rulesFor(ctx.profile?.kind).realOnly;
   const out: BlogPicture[] = [];
-  const plan: PicturePlan = { pictures: out, website: 0, ai: 0, needPhoto: 0 };
+  const plan: PicturePlan = { pictures: out, website: 0, ai: 0, needPhoto: 0, aiSkipped: {} };
   for (const p of blog.pictures) {
     if (p.src) {
       out.push(p);
@@ -76,15 +81,19 @@ export async function planPictures(
     const alt = p.alt.trim() ? p.alt : p.brief.trim().slice(0, 160);
     const hold = (src: string, source: "website" | "ai"): BlogPicture =>
       ctx.pictureMode === "suggest" ? { ...p, alt, review: "review", suggest: { src, source } } : { ...p, alt, src, source, review: "review" };
-    const web = p.brief.trim() ? bestWebsitePicture(text, ctx.pool, ctx.used) : null;
-    if (web) {
-      ctx.used.add(web.src);
-      plan.website += 1;
-      out.push(hold(web.src, "website"));
-      continue;
-    }
     const mustBeReal = !!real && real.test(text);
-    if (!mustBeReal && ctx.mode === "deep" && p.brief.trim().length >= 4 && ctx.aiLeft() > 0 && !ctx.overCap()) {
+    const web = p.brief.trim() ? bestWebsitePicture(text, ctx.pool, ctx.used) : null;
+    const choice = choosePictureSource({
+      mode: ctx.mode,
+      mustBeReal,
+      hasBrief: p.brief.trim().length >= 4,
+      hasWebsiteMatch: !!web,
+      aiLeft: ctx.aiLeft(),
+      canAfford: ctx.canAfford(),
+    });
+    if (choice.aiSkipped && choice.aiSkipped !== "no-brief") plan.aiSkipped[choice.aiSkipped] = (plan.aiSkipped[choice.aiSkipped] ?? 0) + 1;
+    let source = choice.first;
+    if (source === "ai") {
       try {
         const made = await generatePicture(p.brief.trim(), blog.title, ctx.quality, undefined, ctx.meter);
         const stored = await saveBlogPicture(made.image);
@@ -93,8 +102,15 @@ export async function planPictures(
         out.push(hold(stored.src, "ai"));
         continue;
       } catch {
-        /* a picture that could not be made is left for a person, the draft is still saved */
+        // A picture that could not be made falls back to a website picture, or is left for a person. The draft is still saved.
+        source = choice.fallback;
       }
+    }
+    if (source === "website" && web) {
+      ctx.used.add(web.src);
+      plan.website += 1;
+      out.push(hold(web.src, "website"));
+      continue;
     }
     if (mustBeReal) plan.needPhoto += 1;
     out.push({ ...p, alt, review: "review" });
