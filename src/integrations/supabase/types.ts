@@ -6185,6 +6185,187 @@ export type Database = {
         }
         Relationships: []
       }
+      signal_runs: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          error: string | null
+          filters: NonNullable<Json>
+          id: string
+          plan: Json | null
+          prompt: string
+          stats: NonNullable<Json>
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          error?: string | null
+          filters?: NonNullable<Json>
+          id?: string
+          plan?: Json | null
+          prompt: string
+          stats?: NonNullable<Json>
+          status?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          error?: string | null
+          filters?: NonNullable<Json>
+          id?: string
+          plan?: Json | null
+          prompt?: string
+          stats?: NonNullable<Json>
+          status?: string
+        }
+        Relationships: []
+      }
+      signal_trends: {
+        Row: {
+          campaign_angle: string | null
+          created_at: string
+          direction: string
+          examples: NonNullable<Json>
+          id: string
+          local_mentions: number
+          mentions: number
+          mix: NonNullable<Json>
+          rank: number
+          region: string
+          reliability: string
+          reliability_reason: string | null
+          run_id: string
+          score: number
+          sources: NonNullable<Json>
+          state: string
+          tone: NonNullable<Json>
+          topic: string
+          why_now: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          campaign_angle?: string | null
+          created_at?: string
+          direction: string
+          examples?: NonNullable<Json>
+          id?: string
+          local_mentions?: number
+          mentions?: number
+          mix?: NonNullable<Json>
+          rank: number
+          region: string
+          reliability: string
+          reliability_reason?: string | null
+          run_id: string
+          score?: number
+          sources?: NonNullable<Json>
+          state?: string
+          tone?: NonNullable<Json>
+          topic: string
+          why_now?: string | null
+        }
+        Update: {
+          campaign_angle?: string | null
+          created_at?: string
+          direction?: string
+          examples?: NonNullable<Json>
+          id?: string
+          local_mentions?: number
+          mentions?: number
+          mix?: NonNullable<Json>
+          rank?: number
+          region?: string
+          reliability?: string
+          reliability_reason?: string | null
+          run_id?: string
+          score?: number
+          sources?: NonNullable<Json>
+          state?: string
+          tone?: NonNullable<Json>
+          topic?: string
+          why_now?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "signal_trends_run_id_fkey"
+            columns: ["run_id"]
+            isOneToOne: false
+            referencedRelation: "signal_runs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      signals: {
+        Row: {
+          company: string | null
+          created_at: string
+          designation: string | null
+          evidence: string
+          headline: string
+          id: string
+          pain_point: string
+          person: string | null
+          rank: number
+          region: string | null
+          reliability: string
+          reliability_reason: string | null
+          run_id: string
+          score: number
+          sources: NonNullable<Json>
+          state: string
+          why_it_matters: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          company?: string | null
+          created_at?: string
+          designation?: string | null
+          evidence: string
+          headline: string
+          id?: string
+          pain_point: string
+          person?: string | null
+          rank: number
+          region?: string | null
+          reliability: string
+          reliability_reason?: string | null
+          run_id: string
+          score?: number
+          sources?: NonNullable<Json>
+          state?: string
+          why_it_matters?: string | null
+        }
+        Update: {
+          company?: string | null
+          created_at?: string
+          designation?: string | null
+          evidence?: string
+          headline?: string
+          id?: string
+          pain_point?: string
+          person?: string | null
+          rank?: number
+          region?: string | null
+          reliability?: string
+          reliability_reason?: string | null
+          run_id?: string
+          score?: number
+          sources?: NonNullable<Json>
+          state?: string
+          why_it_matters?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "signals_run_id_fkey"
+            columns: ["run_id"]
+            isOneToOne: false
+            referencedRelation: "signal_runs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       social_ad_accounts: {
         Row: {
           account_status: string | null
