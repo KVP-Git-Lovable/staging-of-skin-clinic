@@ -34,6 +34,7 @@ import {
   Share2,
   Link2,
   Sparkles,
+  Radar,
   PenLine,
   BookOpen,
   CalendarCheck,
@@ -98,6 +99,7 @@ const communicationsItems = [
   { title: "Meta Connection", url: "/communications/meta/connection", icon: Link2 },
   { title: "Agentic Marketing", url: "/communications/agentic-marketing", icon: Sparkles },
   { title: "Blog Agent", url: "/communications/blog-agent", icon: PenLine },
+  { title: "Triggers & Signals", url: "/communications/signals", icon: Radar },
 ];
 
 const employeesSubItems = [
