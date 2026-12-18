@@ -1,5 +1,5 @@
 import { ShieldCheck } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import CollapsibleCard from "./CollapsibleCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -34,12 +34,7 @@ export default function SettingsView({ api, policyApi }: { api: BlogAgentApi; po
     <div className="space-y-6">
       <BusinessProfileCard api={api} />
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">How the agent writes</CardTitle>
-          <CardDescription>Choose a quality level. Everything else about the AI is set for you.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <CollapsibleCard testId="settings-writes" title="How the agent writes" description="Choose a quality level. Everything else about the AI is set for you." api={api}>
           <div role="radiogroup" aria-label="Quality level" className="grid gap-3 md:grid-cols-3">
             {QUALITIES.map((q) => {
               const b = policy.levels[q];
@@ -84,15 +79,9 @@ export default function SettingsView({ api, policyApi }: { api: BlogAgentApi; po
               </select>
             </div>
           </div>
-        </CardContent>
-      </Card>
+      </CollapsibleCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Words and links</CardTitle>
-          <CardDescription>Search phrases the agent can use, and words it must use or never use.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <CollapsibleCard testId="settings-words" title="Words and links" description="Search phrases the agent can use, and words it must use or never use." api={api}>
           <div className="space-y-1">
             <Label htmlFor="ba-phr">Search phrases (separate with commas)</Label>
             <Textarea id="ba-phr" rows={2} value={s.phrases} onChange={(e) => up({ phrases: e.target.value })} />
@@ -114,15 +103,9 @@ export default function SettingsView({ api, policyApi }: { api: BlogAgentApi; po
             </div>
             <Switch checked={s.links.on} onCheckedChange={(v) => up({ links: { ...s.links, on: v } })} aria-label="Link page names automatically" />
           </div>
-        </CardContent>
-      </Card>
+      </CollapsibleCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base"><ShieldCheck className="h-4 w-4" /> Safety</CardTitle>
-          <CardDescription>What the agent always follows, and who signs off a blog.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <CollapsibleCard testId="settings-safety" title="Safety" icon={<ShieldCheck className="h-4 w-4" />} description="What the agent always follows, and who signs off a blog." api={api}>
           <div className="space-y-1 md:max-w-sm">
             <Label htmlFor="ba-appr">Who approves a blog</Label>
             <select id="ba-appr" className={sel} value={s.approver} onChange={(e) => up({ approver: e.target.value as "writer" | "manager" })}>
@@ -147,15 +130,9 @@ export default function SettingsView({ api, policyApi }: { api: BlogAgentApi; po
             </div>
             <Switch checked={false} disabled aria-label="Let the agent publish by itself" />
           </div>
-        </CardContent>
-      </Card>
+      </CollapsibleCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Spending</CardTitle>
-          <CardDescription>How much one run of the Blog Agent button may spend, and how often it may run.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
+      <CollapsibleCard testId="settings-spending" title="Spending" description="How much one run of the Blog Agent button may spend, and how often it may run." api={api} contentClassName="grid gap-4 md:grid-cols-2">
           <div className="space-y-1 md:col-span-2">
             <Label htmlFor="ba-cap">Spending cap for one run: about ₹{limits.runCapInr}</Label>
             <input id="ba-cap" type="range" min={1} max={policy.limits.maxRunCapInr} step={1} value={limits.runCapInr} onChange={(e) => up({ runCapInr: Number(e.target.value) })} className="w-full md:max-w-md" />
@@ -184,8 +161,7 @@ export default function SettingsView({ api, policyApi }: { api: BlogAgentApi; po
               {policy.limits.monthlyLimitInr ? ` The limit for a month is ${inr(policy.limits.monthlyLimitInr)}; when it is reached the AI stops until next month.` : ""}
             </div>
           </div>
-        </CardContent>
-      </Card>
+      </CollapsibleCard>
 
       <TopicTypesCard api={api} />
 

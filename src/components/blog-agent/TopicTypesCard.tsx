@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import CollapsibleCard from "./CollapsibleCard";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/hooks/use-toast";
@@ -52,12 +52,13 @@ export default function TopicTypesCard({ api }: { api: BlogAgentApi }) {
   };
 
   return (
-    <Card data-testid="topics">
-      <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-        <div>
-          <CardTitle className="text-base">Topic types</CardTitle>
-          <CardDescription>The kinds of blog you write. Change, switch off or delete any of them, or ask the AI for more.</CardDescription>
-        </div>
+    <CollapsibleCard
+      testId="topics"
+      title="Topic types"
+      description="The kinds of blog you write. Change, switch off or delete any of them, or ask the AI for more."
+      api={api}
+      contentClassName="space-y-2"
+      actions={
         <div className="flex gap-2">
           <Button type="button" size="sm" className="gap-1 whitespace-nowrap" disabled={busy} onClick={more}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} More topics
@@ -66,8 +67,8 @@ export default function TopicTypesCard({ api }: { api: BlogAgentApi }) {
             <Plus className="h-4 w-4" /> Add your own
           </Button>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-2">
+      }
+    >
         {err && <p className="text-sm text-destructive" role="alert">{err}</p>}
         {s.types.length === 0 && <p className="text-sm text-muted-foreground">No topics yet. Set up your business above, or press More topics.</p>}
         {s.types.map((t, i) => (
@@ -79,7 +80,6 @@ export default function TopicTypesCard({ api }: { api: BlogAgentApi }) {
             </Button>
           </div>
         ))}
-      </CardContent>
 
       <AlertDialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)}>
         <AlertDialogContent>
@@ -93,6 +93,6 @@ export default function TopicTypesCard({ api }: { api: BlogAgentApi }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </CollapsibleCard>
   );
 }

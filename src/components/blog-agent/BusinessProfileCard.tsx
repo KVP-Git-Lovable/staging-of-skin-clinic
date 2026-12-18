@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Building2, Loader2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import CollapsibleCard from "./CollapsibleCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -133,14 +133,17 @@ export default function BusinessProfileCard({ api }: { api: BlogAgentApi }) {
 
   const first = !s.profile?.summary;
   return (
-    <Card data-testid="business-profile">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base"><Building2 className="h-4 w-4" /> Your business</CardTitle>
-        <CardDescription>
+    <CollapsibleCard
+      testId="business-profile"
+      title="Your business"
+      icon={<Building2 className="h-4 w-4" />}
+      description={
+        <>
           Type your business name and website address. The AI reads the website and sets up everything else: what you do, your customers, topic types, link words, the blogs you already have and calendar dates. Everything stays editable.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+        </>
+      }
+      api={api}
+    >
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1"><Label htmlFor="bp-name">Business name</Label><Input id="bp-name" value={p.name} onChange={(e) => set({ name: e.target.value })} placeholder="Your business name" /></div>
           <div className="space-y-1"><Label htmlFor="bp-url">Website address</Label><Input id="bp-url" value={p.url} onChange={(e) => set({ url: e.target.value })} placeholder="https://www.example.com" /></div>
@@ -201,7 +204,6 @@ export default function BusinessProfileCard({ api }: { api: BlogAgentApi }) {
             </div>
           </div>
         </details>
-      </CardContent>
-    </Card>
+    </CollapsibleCard>
   );
 }

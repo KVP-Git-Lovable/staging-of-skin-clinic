@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import CollapsibleCard from "./CollapsibleCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -48,12 +48,14 @@ export default function AdvancedSettings({ api, policyApi }: { api: BlogAgentApi
   };
 
   return (
-    <Card data-testid="advanced-settings">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base"><Lock className="h-4 w-4" /> Advanced (admins only)</CardTitle>
-        <CardDescription>What each quality level means, the limits of the Spending card, and the prices used for estimates. Other users do not see this card.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
+    <CollapsibleCard
+      testId="advanced-settings"
+      title="Advanced (admins only)"
+      icon={<Lock className="h-4 w-4" />}
+      description="What each quality level means, the limits of the Spending card, and the prices used for estimates. Other users do not see this card."
+      chip={dirty ? "Not saved" : null}
+      contentClassName="space-y-6"
+    >
         <div>
           <div className="mb-2 text-sm font-medium">Quality levels</div>
           <div className="grid gap-3 lg:grid-cols-3">
@@ -206,7 +208,6 @@ export default function AdvancedSettings({ api, policyApi }: { api: BlogAgentApi
           <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft(defaultPolicy())}>Back to the built-in values</Button>
           {dirty && <span className="text-xs text-muted-foreground">Not saved yet.</span>}
         </div>
-      </CardContent>
-    </Card>
+    </CollapsibleCard>
   );
 }
