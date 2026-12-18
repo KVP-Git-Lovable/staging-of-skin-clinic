@@ -14,9 +14,9 @@ import { getRunBuzz, runSocialBuzz, setBuzzState } from "./api";
 import type { BuzzRow, BuzzScope, Platform, Reliability } from "./types";
 
 const EXAMPLES = [
-  "Wedding announcements and bridal trends that people are posting about",
-  "Skin and hair concerns celebrities and doctors are talking about on social media",
-  "Bridal skin care and pre-wedding glow trends",
+  "Skin and hair concerns that celebrities and doctors are talking about on social media",
+  "Acne, pigmentation and hair-fall conversations reported in the news",
+  "Sun protection and monsoon skin problems people are posting about",
 ];
 const RELIABILITY_STYLE: Record<Reliability, string> = {
   high: "bg-emerald-100 text-emerald-800 border-emerald-200",
@@ -80,7 +80,8 @@ function BuzzCard({ b, onChanged }: { b: BuzzRow; onChanged: () => void }) {
 export default function SocialBuzzPanel() {
   const qc = useQueryClient();
   const [prompt, setPrompt] = useState("");
-  const [scope, setScope] = useState<BuzzScope>("both");
+  // This clinic copy looks at skin concerns only.
+  const scope: BuzzScope = "skin";
   const [days, setDays] = useState("30");
   const [platform, setPlatform] = useState("all");
   const [runId, setRunId] = useState<string | null>(null);
@@ -97,7 +98,7 @@ export default function SocialBuzzPanel() {
       <div>
         <h1 className="flex items-center gap-2 text-lg font-bold tracking-tight md:text-2xl"><Megaphone className="h-6 w-6 text-primary" /> Social buzz, as reported by news</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Finds wedding and skin-concern stories where a published article says a post was made on Instagram, LinkedIn, Facebook and similar
+          Finds skin and hair concern stories where a published article says a post was made on Instagram, LinkedIn, Facebook and similar
           platforms, and tags that platform as the source. It reads news sites only. It never visits the platforms, and it does not collect names,
           handles, phone numbers or emails. Requests to find individuals are refused.
         </p>
@@ -109,18 +110,7 @@ export default function SocialBuzzPanel() {
           <div className="flex flex-wrap gap-2">
             {EXAMPLES.map((ex) => <button key={ex} type="button" onClick={() => setPrompt(ex)} className="rounded-full border px-3 py-1 text-xs text-muted-foreground hover:bg-muted">{ex}</button>)}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 md:max-w-xl">
-            <div className="space-y-1">
-              <Label className="text-xs">Topics</Label>
-              <Select value={scope} onValueChange={(v) => setScope(v as BuzzScope)}>
-                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="both">Weddings and skin concerns</SelectItem>
-                  <SelectItem value="weddings">Weddings only</SelectItem>
-                  <SelectItem value="skin">Skin concerns only</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+          <div className="max-w-xs">
             <div className="space-y-1">
               <Label className="text-xs">Time window</Label>
               <Select value={days} onValueChange={setDays}>
