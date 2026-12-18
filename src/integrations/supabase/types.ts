@@ -6310,6 +6310,81 @@ export type Database = {
         }
         Relationships: []
       }
+      signal_buzz: {
+        Row: {
+          campaign_angle: string | null
+          created_at: string
+          examples: NonNullable<Json>
+          figure_role: string | null
+          id: string
+          mentions: number
+          outlets: number
+          platform: string
+          quote_withheld: boolean
+          rank: number
+          region: string
+          reliability: string
+          reliability_reason: string | null
+          run_id: string
+          score: number
+          sources: NonNullable<Json>
+          state: string
+          topic: string
+          why_now: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          campaign_angle?: string | null
+          created_at?: string
+          examples?: NonNullable<Json>
+          figure_role?: string | null
+          id?: string
+          mentions?: number
+          outlets?: number
+          platform?: string
+          quote_withheld?: boolean
+          rank: number
+          region: string
+          reliability: string
+          reliability_reason?: string | null
+          run_id: string
+          score?: number
+          sources?: NonNullable<Json>
+          state?: string
+          topic: string
+          why_now?: string | null
+        }
+        Update: {
+          campaign_angle?: string | null
+          created_at?: string
+          examples?: NonNullable<Json>
+          figure_role?: string | null
+          id?: string
+          mentions?: number
+          outlets?: number
+          platform?: string
+          quote_withheld?: boolean
+          rank?: number
+          region?: string
+          reliability?: string
+          reliability_reason?: string | null
+          run_id?: string
+          score?: number
+          sources?: NonNullable<Json>
+          state?: string
+          topic?: string
+          why_now?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "signal_buzz_run_id_fkey"
+            columns: ["run_id"]
+            isOneToOne: false
+            referencedRelation: "signal_runs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       signal_runs: {
         Row: {
           created_at: string
