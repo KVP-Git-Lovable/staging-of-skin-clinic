@@ -373,3 +373,124 @@ export function buildTrends(labels: TrendLabel[], days: number, now = Date.now()
   }
   return out.sort((a, b) => b.score - a.score || b.mentions - a.mentions).slice(0, max);
 }
+
+/* ======================= Social buzz via news (weddings, skin) =======================
+ * We never open Instagram, LinkedIn or Facebook. We read published articles, and tag a platform
+ * only when the article itself says a post was made there ("announced on Instagram"). The tag
+ * is the publisher's statement, not something we checked on the platform. */
+
+export type Platform = "instagram" | "linkedin" | "facebook" | "x" | "youtube" | "whatsapp";
+export type BuzzScope = "weddings" | "skin" | "both";
+
+export const SOCIAL_CONFIG = {
+  // Publisher feeds, all tested reachable. Pinkvilla and Bollywood Hungama are entertainment tabloids:
+  // not on the trusted publisher list, so on their own they can never reach High reliability.
+  feeds: [
+    { source: "Hindustan Times Lifestyle", url: "https://www.hindustantimes.com/feeds/rss/lifestyle/rssfeed.xml" },
+    { source: "Hindustan Times Entertainment", url: "https://www.hindustantimes.com/feeds/rss/entertainment/rssfeed.xml" },
+    { source: "Indian Express Entertainment", url: "https://indianexpress.com/section/entertainment/feed/" },
+    { source: "Indian Express Lifestyle", url: "https://indianexpress.com/section/lifestyle/feed/" },
+    { source: "The Hindu Entertainment", url: "https://www.thehindu.com/entertainment/feeder/default.rss" },
+    { source: "The Hindu Fashion", url: "https://www.thehindu.com/life-and-style/fashion/feeder/default.rss" },
+    { source: "Pinkvilla", url: "https://www.pinkvilla.com/rss.xml" },
+    { source: "Bollywood Hungama", url: "https://www.bollywoodhungama.com/rss/news.xml" },
+  ],
+  platforms: {
+    instagram: ["instagram", "insta"],
+    linkedin: ["linkedin"],
+    facebook: ["facebook"],
+    x: ["twitter", "on x", "x post", "x handle", "x account", "tweet", "tweeted"],
+    youtube: ["youtube"],
+    whatsapp: ["whatsapp"],
+  } as Record<Platform, string[]>,
+  weddingTopics: {
+    "Engagements & wedding announcements": ["engagement", "engaged", "got engaged", "wedding announcement", "tying the knot", "tie the knot", "getting married", "got married", "wedding date"],
+    "Wedding celebrations & looks": ["wedding", "bride", "bridal", "groom", "sangeet", "mehendi", "mehndi", "haldi", "wedding look", "wedding photos", "wedding festivities"],
+    "Bridal beauty & skin care": ["bridal makeup", "bridal skin", "bridal glow", "pre-wedding", "pre wedding", "wedding skincare", "bridal beauty", "pre-bridal", "bridal skincare"],
+    "Wedding jewellery & fashion": ["bridal jewellery", "bridal jewelry", "wedding jewellery", "wedding jewelry", "bridal lehenga", "wedding saree", "bridal saree", "wedding outfit"],
+  } as Record<string, string[]>,
+  maxArticlesToRead: 24,
+  maxItems: 10,
+};
+
+/** Every topic name allowed for a scope (wedding topics, skin topics, or both). */
+export function buzzTopics(scope: BuzzScope): Record<string, string[]> {
+  return { ...(scope !== "skin" ? SOCIAL_CONFIG.weddingTopics : {}), ...(scope !== "weddings" ? SKIN_CONFIG.topics : {}) };
+}
+
+const wordRe = (kw: string) => new RegExp(`(^|[^a-z0-9])${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`, "i");
+
+/** Which platforms does this text name? Whole-word, case-insensitive. */
+export function detectPlatform(text: string): Platform[] {
+  const out: Platform[] = [];
+  for (const [p, words] of Object.entries(SOCIAL_CONFIG.platforms) as Array<[Platform, string[]]>) {
+    if (words.some((w) => wordRe(w).test(text))) out.push(p);
+  }
+  return out;
+}
+
+const norm = (s: string) => String(s || "").toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
+
+/**
+ * A platform tag is kept only if the platform's name appears in the quote itself, or within `radius`
+ * characters of where the quote sits in the article. If the quote cannot be located exactly, the
+ * platform must at least appear somewhere in the article. Code decides this, never the AI.
+ */
+export function platformInQuoteContext(article: string, quote: string, platform: Platform, radius = 400): boolean {
+  const words = SOCIAL_CONFIG.platforms[platform];
+  if (!words) return false;
+  const hasWord = (t: string) => words.some((w) => wordRe(w).test(t));
+  if (hasWord(quote)) return true;
+  const a = norm(article), q = norm(quote);
+  const at = q.length >= 20 ? a.indexOf(q.slice(0, Math.min(q.length, 60))) : -1;
+  if (at < 0) return hasWord(a);
+  return hasWord(a.slice(Math.max(0, at - radius), at + q.length + radius));
+}
+
+const NOT_NAMES = new Set(["India", "Indian", "Instagram", "LinkedIn", "Facebook", "Twitter", "YouTube", "WhatsApp", "Karnataka", "Mangaluru", "Mangalore", "Bengaluru", "Bangalore", "Mumbai", "Delhi", "Chennai", "Kerala", "Hindu", "Express", "Times", "The", "On", "In", "At", "As", "After", "Before", "During", "She", "He", "They", "Her", "His", "Their", "This", "That", "It", "A", "An", "Wedding", "Bridal", "Skin", "Hair", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]);
+
+/** Rough check: does the text seem to name a person (two or more capitalised words in a row)? */
+export function looksLikeNamesPerson(text: string): boolean {
+  const re = /\b([A-Z][a-z]{1,}(?:\s+(?:[A-Z]\.|[A-Z][a-z]{1,}|bin|bint|van|von|de|al)){1,3})\b/g;
+  for (const m of String(text || "").matchAll(re)) {
+    const parts = m[1].split(/\s+/).filter((w) => !NOT_NAMES.has(w));
+    if (parts.length >= 2) return true;
+  }
+  return false;
+}
+
+export interface BuzzLabel {
+  topic: string; platform: Platform | null; published: string | null; link: string; domain: string; evidence: string;
+  region: RegionConfidence; role?: string | null; angle?: string; why?: string;
+}
+export interface BuzzCard {
+  topic: string; platform: Platform | "none"; mentions: number; outlets: number; region: RegionConfidence; figure_role: string | null;
+  examples: string[]; quote_withheld: boolean; sources: Array<{ link: string; domain: string; published: string | null }>;
+  why_now: string; campaign_angle: string; score: number; reliability: Reliability; reliability_reason: string;
+}
+
+/** Groups verified labels by topic and platform, counts in code, never keeps quotes that name a person. */
+export function buildBuzz(labels: BuzzLabel[], now = Date.now(), max = SOCIAL_CONFIG.maxItems): BuzzCard[] {
+  const groups = new Map<string, BuzzLabel[]>();
+  for (const l of labels) groups.set(`${l.topic}|${l.platform ?? "none"}`, [...(groups.get(`${l.topic}|${l.platform ?? "none"}`) || []), l]);
+  const out: BuzzCard[] = [];
+  for (const arr of groups.values()) {
+    const sorted = [...arr].sort((a, b) => (b.published || "").localeCompare(a.published || ""));
+    const sources = sorted.map((a) => ({ link: a.link, domain: a.domain, published: a.published }))
+      .filter((s, i, all) => all.findIndex((x) => x.link === s.link) === i).slice(0, 6);
+    const region = arr.reduce<RegionConfidence>((best, a) => (REGION_RANK[a.region] > REGION_RANK[best] ? a.region : best), "india");
+    const mentions = new Set(arr.map((a) => a.link)).size;
+    const safe = sorted.map((a) => stripIdentity(a.evidence)).filter((q) => q && !looksLikeNamesPerson(q));
+    const r = scoreTrend({ mentions, region, sources }, now);
+    const lead = sorted.find((a) => a.angle) ?? sorted[0];
+    const role = sorted.find((a) => a.role)?.role ?? null;
+    out.push({
+      topic: sorted[0].topic, platform: sorted[0].platform ?? "none", mentions, outlets: new Set(sources.map((s) => s.domain)).size, region,
+      figure_role: role && !looksLikeNamesPerson(role) ? String(role).slice(0, 60) : null,
+      examples: safe.slice(0, 2), quote_withheld: safe.length < Math.min(2, sorted.length),
+      sources, why_now: lead?.why ?? "", campaign_angle: lead?.angle ?? "",
+      score: r.score, reliability: r.reliability, reliability_reason: r.reason,
+    });
+  }
+  return out.sort((a, b) => b.score - a.score || b.mentions - a.mentions).slice(0, max);
+}

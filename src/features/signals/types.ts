@@ -30,3 +30,13 @@ export interface TrendRow {
   score: number; reliability: Reliability; reliability_reason: string | null; state: SignalState; created_at: string;
 }
 export interface TrendRunInput { prompt: string; days?: number }
+
+export type Platform = "instagram" | "linkedin" | "facebook" | "x" | "youtube" | "whatsapp" | "none";
+export type BuzzScope = "weddings" | "skin" | "both";
+export interface BuzzRow {
+  id: string; run_id: string; rank: number; topic: string; platform: Platform; mentions: number; outlets: number;
+  region: "mangalore" | "karnataka" | "india"; figure_role: string | null; examples: string[]; quote_withheld: boolean;
+  sources: SignalSource[]; why_now: string | null; campaign_angle: string | null;
+  score: number; reliability: Reliability; reliability_reason: string | null; state: SignalState; created_at: string;
+}
+export interface BuzzRunInput { prompt: string; days?: number; scope: BuzzScope }

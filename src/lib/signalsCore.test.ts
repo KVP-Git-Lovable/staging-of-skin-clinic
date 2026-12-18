@@ -153,3 +153,49 @@ describe("skin trends", () => {
     expect(withNews.score).toBeGreaterThan(t.score);
   });
 });
+
+import { buildBuzz, buzzTopics, detectPlatform, looksLikeNamesPerson, platformInQuoteContext, type BuzzLabel } from "../../supabase/functions/_shared/signals-core";
+
+describe("social buzz via news", () => {
+  const now = Date.parse("2026-12-16T00:00:00Z");
+  const day = (n: number) => new Date(now - n * 86400_000).toISOString();
+
+  it("detects platforms by whole word", () => {
+    expect(detectPlatform("She announced the engagement on Instagram and LinkedIn")).toEqual(["instagram", "linkedin"]);
+    expect(detectPlatform("The mix was extra spicy")).toEqual([]);
+    expect(detectPlatform("He tweeted a photo")).toEqual(["x"]);
+  });
+
+  it("keeps a platform tag only when the platform is near the quote in the article", () => {
+    const article = "A long intro about nothing. ".repeat(40) + "The couple shared their engagement photos on Instagram on Sunday evening. " + "Unrelated filler about cricket. ".repeat(60);
+    expect(platformInQuoteContext(article, "The couple shared their engagement photos on Instagram on Sunday", "instagram")).toBe(true);
+    // the quote is far from the only Instagram mention: tag dropped
+    const far = "Instagram is mentioned here. " + "Padding text without the word. ".repeat(80) + "Doctors say acne is rising across the coast this monsoon season.";
+    expect(platformInQuoteContext(far, "Doctors say acne is rising across the coast this monsoon season", "instagram")).toBe(false);
+    expect(platformInQuoteContext(article, "The couple shared photos", "linkedin")).toBe(false);
+  });
+
+  it("spots quotes that name a person", () => {
+    expect(looksLikeNamesPerson("Priya Sharma shared the news on Instagram")).toBe(true);
+    expect(looksLikeNamesPerson("The announcement was shared on Instagram in Mangaluru on Sunday")).toBe(false);
+  });
+
+  it("builds cards without names or handles, withholds named quotes, and caps tabloid-only items", () => {
+    const mk = (n: number, domain: string, evidence: string, platform: BuzzLabel["platform"] = "instagram"): BuzzLabel[] =>
+      Array.from({ length: n }, (_, i) => ({ topic: "Engagements & wedding announcements", platform, published: day(i + 1), link: `https://${domain}/a${i}`, domain, evidence, region: "india" as const, role: "a film actor" }));
+    const [card] = buildBuzz([...mk(4, "pinkvilla.com", "Priya Sharma announced it on Instagram with @priya_s"), ...mk(1, "hindustantimes.com", "the couple announced the engagement on Instagram this week")], now);
+    expect(card.platform).toBe("instagram");
+    expect(card.examples.join(" ")).not.toMatch(/Priya|@/);
+    expect(card.examples).toContain("the couple announced the engagement on Instagram this week");
+    expect(card.figure_role).toBe("a film actor");
+    const tab = buildBuzz(mk(9, "pinkvilla.com", "the couple announced the engagement on Instagram today"), now)[0];
+    expect(tab.reliability).not.toBe("high");
+    expect(tab.quote_withheld).toBe(false);
+  });
+
+  it("offers the right topics for each scope", () => {
+    expect(Object.keys(buzzTopics("weddings")).every((k) => !k.startsWith("Acne"))).toBe(true);
+    expect(Object.keys(buzzTopics("skin"))).toContain("Acne & breakouts");
+    expect(Object.keys(buzzTopics("both")).length).toBeGreaterThan(Object.keys(buzzTopics("skin")).length);
+  });
+});

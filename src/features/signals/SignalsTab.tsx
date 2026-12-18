@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getRunSignals, listRuns, listSaved, runSignals, setSignalState } from "./api";
 import type { Reliability, SignalRow, SignalRunRow } from "./types";
 import SkinTrendsPanel from "./SkinTrendsPanel";
+import SocialBuzzPanel from "./SocialBuzzPanel";
 
 const EXAMPLES = [
   "Dermatology and aesthetic clinic chains expanding in South India",
@@ -93,7 +94,7 @@ function NewsSignals() {
   const [notes, setNotes] = useState<string[]>([]);
   const [tab, setTab] = useState("search");
 
-  const runs = useQuery({ queryKey: ["signal-runs"], queryFn: async () => (await listRuns()).filter((r) => r.filters?.mode !== "skin_trends") });
+  const runs = useQuery({ queryKey: ["signal-runs"], queryFn: async () => (await listRuns()).filter((r) => !r.filters?.mode) });
   const current = useQuery({ queryKey: ["signal-run", runId], queryFn: () => getRunSignals(runId!), enabled: !!runId });
   const saved = useQuery({ queryKey: ["signals-saved"], queryFn: listSaved });
   const refresh = () => { qc.invalidateQueries({ queryKey: ["signal-run"] }); qc.invalidateQueries({ queryKey: ["signals-saved"] }); };
@@ -205,16 +206,16 @@ function NewsSignals() {
 }
 
 export default function SignalsTab() {
-  const [mode, setMode] = useState<"news" | "skin">("skin");
+  const [mode, setMode] = useState<"news" | "skin" | "buzz">("skin");
   return (
     <div className="space-y-4">
       <div className="inline-flex rounded-md border p-0.5 text-sm">
-        {([["skin", "Skin trends"], ["news", "News signals"]] as const).map(([id, label]) => (
+        {([["skin", "Skin trends"], ["buzz", "Social buzz"], ["news", "News signals"]] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setMode(id)}
             className={`rounded px-3 py-1.5 ${mode === id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>{label}</button>
         ))}
       </div>
-      {mode === "news" ? <NewsSignals /> : <SkinTrendsPanel />}
+      {mode === "news" ? <NewsSignals /> : mode === "skin" ? <SkinTrendsPanel /> : <SocialBuzzPanel />}
     </div>
   );
 }

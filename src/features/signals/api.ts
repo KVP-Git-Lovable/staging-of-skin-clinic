@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import type { RunInput, RunResult, SignalRow, SignalRunRow, SignalState, TrendRow, TrendRunInput } from "./types";
+import type { RunInput, RunResult, SignalRow, SignalRunRow, SignalState, TrendRow, TrendRunInput, BuzzRow, BuzzRunInput } from "./types";
 
 // The two tables are new, so the generated database types don't know them yet.
 // deno-lint-ignore no-explicit-any
@@ -20,6 +20,7 @@ async function invokeSignals(action: string, input: object): Promise<RunResult> 
 }
 
 export const runSignals = (input: RunInput) => invokeSignals("run", input);
+export const runSocialBuzz = (input: BuzzRunInput) => invokeSignals("run_buzz", input);
 export const runSkinTrends = (input: TrendRunInput) => invokeSignals("run_trends", input);
 
 export async function getRunTrends(runId: string): Promise<TrendRow[]> {
@@ -53,5 +54,16 @@ export async function listSaved(): Promise<SignalRow[]> {
 
 export async function setSignalState(id: string, state: SignalState): Promise<void> {
   const { error } = await db.from("signals").update({ state }).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+export async function getRunBuzz(runId: string): Promise<BuzzRow[]> {
+  const { data, error } = await db.from("signal_buzz").select("*").eq("run_id", runId).order("rank", { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as BuzzRow[];
+}
+
+export async function setBuzzState(id: string, state: SignalState): Promise<void> {
+  const { error } = await db.from("signal_buzz").update({ state }).eq("id", id);
   if (error) throw new Error(error.message);
 }
