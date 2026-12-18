@@ -210,7 +210,7 @@ export default function SignalsTab() {
   return (
     <div className="space-y-4">
       <div className="inline-flex rounded-md border p-0.5 text-sm">
-        {([["skin", "Skin trends"], ["buzz", "Social buzz"], ["news", "News signals"]] as const).map(([id, label]) => (
+        {([["news", "News signals"], ["skin", "Skin trends"], ["buzz", "Social buzz"]] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setMode(id)}
             className={`rounded px-3 py-1.5 ${mode === id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>{label}</button>
         ))}
