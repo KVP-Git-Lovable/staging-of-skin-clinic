@@ -6385,6 +6385,100 @@ export type Database = {
           },
         ]
       }
+      signal_market_businesses: {
+        Row: {
+          address: string | null
+          biz_type: string
+          city: string | null
+          created_at: string
+          doctors: number
+          domain: string
+          emails: string[]
+          first_seen: string
+          found_by_query: string | null
+          id: string
+          last_run_id: string | null
+          last_seen: string
+          leaders: NonNullable<Json>
+          name: string
+          phones: string[]
+          places: string[]
+          size_band: string
+          source_pages: NonNullable<Json>
+          state: string
+          treatments: string[]
+        }
+        ComputedFields: never
+        Insert: {
+          address?: string | null
+          biz_type?: string
+          city?: string | null
+          created_at?: string
+          doctors?: number
+          domain: string
+          emails?: string[]
+          first_seen?: string
+          found_by_query?: string | null
+          id?: string
+          last_run_id?: string | null
+          last_seen?: string
+          leaders?: NonNullable<Json>
+          name: string
+          phones?: string[]
+          places?: string[]
+          size_band?: string
+          source_pages?: NonNullable<Json>
+          state?: string
+          treatments?: string[]
+        }
+        Update: {
+          address?: string | null
+          biz_type?: string
+          city?: string | null
+          created_at?: string
+          doctors?: number
+          domain?: string
+          emails?: string[]
+          first_seen?: string
+          found_by_query?: string | null
+          id?: string
+          last_run_id?: string | null
+          last_seen?: string
+          leaders?: NonNullable<Json>
+          name?: string
+          phones?: string[]
+          places?: string[]
+          size_band?: string
+          source_pages?: NonNullable<Json>
+          state?: string
+          treatments?: string[]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "signal_market_businesses_last_run_id_fkey"
+            columns: ["last_run_id"]
+            isOneToOne: false
+            referencedRelation: "signal_runs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      signal_market_queries: {
+        Row: {
+          query: string
+          ran_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          query: string
+          ran_at?: string
+        }
+        Update: {
+          query?: string
+          ran_at?: string
+        }
+        Relationships: []
+      }
       signal_runs: {
         Row: {
           created_at: string
