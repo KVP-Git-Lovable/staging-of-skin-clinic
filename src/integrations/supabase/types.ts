@@ -6327,6 +6327,7 @@ export type Database = {
           reliability_reason: string | null
           run_id: string
           score: number
+          source: string
           sources: NonNullable<Json>
           state: string
           topic: string
@@ -6349,6 +6350,7 @@ export type Database = {
           reliability_reason?: string | null
           run_id: string
           score?: number
+          source?: string
           sources?: NonNullable<Json>
           state?: string
           topic: string
@@ -6370,6 +6372,7 @@ export type Database = {
           reliability_reason?: string | null
           run_id?: string
           score?: number
+          source?: string
           sources?: NonNullable<Json>
           state?: string
           topic?: string
