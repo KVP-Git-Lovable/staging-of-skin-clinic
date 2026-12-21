@@ -9,6 +9,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { FIND_CONFIG, groupByTier, loadItems, type FindState, type Section } from "./findSignals";
 
 const RELIABILITY_STYLE = { high: "bg-emerald-100 text-emerald-800 border-emerald-200", medium: "bg-amber-100 text-amber-800 border-amber-200", low: "bg-slate-100 text-slate-700 border-slate-200" } as const;
+// Excel-style rows without a grid: one shared column template for the header and every row.
+const ROW = "grid min-w-[760px] grid-cols-[120px_minmax(0,1.5fr)_minmax(0,1.6fr)_110px_minmax(0,1fr)_56px] gap-x-4 px-2 py-2";
 const SECTIONS: Section[] = ["news", "skin", "buzz", "market"];
 
 export default function AllSignalsPanel({ state, onOpen, onHide }: { state: FindState; onOpen: (s: Section) => void; onHide: () => void }) {
@@ -34,22 +36,24 @@ export default function AllSignalsPanel({ state, onOpen, onHide }: { state: Find
         {!finished || items.isLoading ? <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 w-full" />)}</div> : groups.map((g) => (
           <section key={g.tier} className="space-y-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold"><MapPin className="h-4 w-4 text-primary" />{g.label}<span className="text-xs font-normal text-muted-foreground">{g.items.length}</span></h3>
-            {!g.items.length ? <p className="pl-6 text-xs text-muted-foreground">Nothing found.</p> : g.items.map((i) => (
-              <div key={i.key} className="ml-6 rounded-md border p-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <Badge variant="secondary" className="mb-1">{FIND_CONFIG.labels[i.section]}</Badge>
-                    <p className="text-sm font-medium leading-snug">{i.title}</p>
-                    {i.detail && <p className="text-xs text-muted-foreground">{i.detail}</p>}
+            {!g.items.length ? <p className="pl-6 text-xs text-muted-foreground">Nothing found.</p> : (
+              <div className="ml-6 overflow-x-auto" role="table">
+                <div role="row" className={`${ROW} border-b text-xs font-medium uppercase tracking-wide text-muted-foreground`}>
+                  <span role="columnheader">Section</span><span role="columnheader">Signal</span><span role="columnheader">Details</span>
+                  <span role="columnheader">Reliability</span><span role="columnheader">Source</span><span role="columnheader" />
+                </div>
+                {g.items.map((i) => (
+                  <div key={i.key} role="row" className={`${ROW} items-start text-sm hover:bg-muted/40`}>
+                    <span role="cell"><Badge variant="secondary" className="whitespace-nowrap font-normal">{FIND_CONFIG.labels[i.section]}</Badge></span>
+                    <span role="cell" className="font-medium leading-snug">{i.title}</span>
+                    <span role="cell" className="text-muted-foreground">{i.detail || "–"}</span>
+                    <span role="cell">{i.reliability ? <Badge variant="outline" className={`whitespace-nowrap ${RELIABILITY_STYLE[i.reliability]}`}><ShieldCheck className="mr-1 h-3 w-3" />{i.reliability[0].toUpperCase() + i.reliability.slice(1)} · {i.score}</Badge> : <span className="text-muted-foreground">–</span>}</span>
+                    <span role="cell" className="min-w-0 truncate">{i.link ? <a href={i.link} target="_blank" rel="noopener noreferrer" title={i.link} className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"><ExternalLink className="h-3 w-3 shrink-0" /><span className="truncate">{i.domain}</span></a> : "–"}</span>
+                    <span role="cell"><button type="button" className="whitespace-nowrap text-primary hover:underline" onClick={() => onOpen(i.section)}>Open</button></span>
                   </div>
-                  {i.reliability && <Badge variant="outline" className={RELIABILITY_STYLE[i.reliability]}><ShieldCheck className="mr-1 h-3 w-3" />{i.reliability[0].toUpperCase() + i.reliability.slice(1)} · {i.score}</Badge>}
-                </div>
-                <div className="mt-2 flex flex-wrap gap-3 text-xs">
-                  {i.link && <a href={i.link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline"><ExternalLink className="h-3 w-3" />{i.domain}</a>}
-                  <button type="button" className="text-primary hover:underline" onClick={() => onOpen(i.section)}>Open in {FIND_CONFIG.labels[i.section]}</button>
-                </div>
+                ))}
               </div>
-            ))}
+            )}
           </section>
         ))}
       </CardContent>
