@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
-  REGION_TIERS, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
+  REGION_TIERS, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -291,5 +291,38 @@ describe("direct public posts", () => {
     const base = { topic: "Acne & breakouts", platform: "instagram" as const, published: null, region: "mangalore" as const, evidence: "acne treatment with laser for pigmentation and scars" };
     const cards = buildBuzz([{ ...base, link: "https://a.com/1", domain: "a.com" }, { ...base, source: "direct" as const, link: "https://instagram.com/p/1", domain: "instagram.com" }]);
     expect(cards.map((c) => c.source).sort()).toEqual(["direct", "news"]);
+  });
+});
+
+describe("leads: consent first", () => {
+  it("needs a full name, a professional role, an organisation and no health detail", () => {
+    const ok = { name: "Asha Rao", role: "Managing Director", company: "Sri Ganesh Foods", sentence: "Asha Rao, MD of Sri Ganesh Foods, said hiring will double." };
+    expect(leadRejection(ok)).toBeNull();
+    expect(leadRejection({ ...ok, name: "Asha" })).toBe("no full name");
+    expect(leadRejection({ ...ok, role: "customer" })).toBe("no professional role");
+    expect(leadRejection({ ...ok, company: "" })).toBe("no organisation");
+    expect(leadRejection({ ...ok, sentence: "Asha Rao said her acne got better" })).toBe("mentions a health detail");
+  });
+  it("keeps work emails only", () => {
+    expect(isBusinessEmail("info@sriganesh.in")).toBe(true);
+    expect(isBusinessEmail("asha@gmail.com")).toBe(false);
+    expect(isBusinessEmail("not-an-email")).toBe(false);
+  });
+  it("blocks contact without consent or when suppressed", () => {
+    const sup = new Set(["blocked.com", "no@x.in"]);
+    expect(canContact("not_contacted", "a@b.in", sup)).toBe(false);
+    expect(canContact("consent_requested", "a@b.in", sup)).toBe(false);
+    expect(canContact("consented", "a@b.in", sup)).toBe(true);
+    expect(canContact("consented", "a@blocked.com", sup)).toBe(false);
+    expect(canContact("consented", "no@x.in", sup)).toBe(false);
+  });
+  it("expires unconsented leads after retention and drafts an asking message", () => {
+    const now = Date.parse("2026-12-24T00:00:00Z");
+    expect(isExpired("not_contacted", retentionDate(now - 100 * 86400_000), now)).toBe(true);
+    expect(isExpired("consented", retentionDate(now - 100 * 86400_000), now)).toBe(false);
+    expect(isExpired("declined", retentionDate(now), now)).toBe(false);
+    const txt = consentRequestText({ name: "Asha Rao", company: "Sri Ganesh Foods", source_site: "Mint" }, "KVP team");
+    expect(txt).toContain("May we stay in touch");
+    expect(txt).toContain("90 days");
   });
 });

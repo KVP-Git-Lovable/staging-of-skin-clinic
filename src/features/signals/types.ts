@@ -51,3 +51,10 @@ export interface MarketRow {
 export interface MarketRunInput { categories?: string[]; cities?: string[]; max_searches?: number }
 
 export type RegionTier = "mangalore" | "udupi" | "karnataka" | "south_india" | "india";
+
+export type LeadStatus = "not_contacted" | "consent_requested" | "consented" | "declined" | "unsubscribed";
+export interface LeadRow {
+  id: string; name: string; role: string; company: string; email: string | null; phone: string | null; website_domain: string | null;
+  source_url: string | null; source_site: string | null; source_sentence: string | null; signal_id: string | null; reported_platform: string | null;
+  lawful_basis: string; status: LeadStatus; consent_at: string | null; retain_until: string; created_at: string;
+}

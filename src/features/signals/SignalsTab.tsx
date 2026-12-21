@@ -17,6 +17,7 @@ import type { Reliability, SignalRow, SignalRunRow } from "./types";
 import SkinTrendsPanel from "./SkinTrendsPanel";
 import SocialBuzzPanel from "./SocialBuzzPanel";
 import MarketMapPanel from "./MarketMapPanel";
+import LeadsPanel from "./LeadsPanel";
 import FindSignalsButton from "./FindSignalsButton";
 import AllSignalsPanel from "./AllSignalsPanel";
 import { loadFindState, type FindState } from "./findSignals";
@@ -210,19 +211,19 @@ function NewsSignals() {
 }
 
 export default function SignalsTab() {
-  const [mode, setMode] = useState<"news" | "skin" | "buzz" | "market">("skin");
+  const [mode, setMode] = useState<"news" | "skin" | "buzz" | "market" | "leads">("skin");
   const [findState, setFindState] = useState<FindState>(() => loadFindState());
   return (
     <div className="space-y-4">
       <FindSignalsButton state={findState} onChange={setFindState} />
       <AllSignalsPanel state={findState} onOpen={setMode} onHide={() => setFindState((s) => ({ ...s, open: false }))} />
       <div className="inline-flex rounded-md border p-0.5 text-sm">
-        {([["news", "News signals"], ["skin", "Skin trends"], ["buzz", "Social buzz"], ["market", "Skin market map"]] as const).map(([id, label]) => (
+        {([["news", "News signals"], ["skin", "Skin trends"], ["buzz", "Social buzz"], ["market", "Skin market map"], ["leads", "Signal leads"]] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setMode(id)}
             className={`rounded px-3 py-1.5 ${mode === id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>{label}</button>
         ))}
       </div>
-      {mode === "news" ? <NewsSignals /> : mode === "skin" ? <SkinTrendsPanel /> : mode === "buzz" ? <SocialBuzzPanel /> : <MarketMapPanel />}
+      {mode === "news" ? <NewsSignals /> : mode === "skin" ? <SkinTrendsPanel /> : mode === "buzz" ? <SocialBuzzPanel /> : mode === "market" ? <MarketMapPanel /> : <LeadsPanel />}
     </div>
   );
 }

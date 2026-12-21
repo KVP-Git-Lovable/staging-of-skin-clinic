@@ -4,7 +4,7 @@
 // decides what is true or how reliable it is. Nothing is sent, created or spent from here.
 // Portable: the only app-specific parts are the access check (blog_agent_can) and the three tables.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { POSTS_CONFIG, buildPostQueries, buildPostSearchRequest, parsePostHits,
+import { LEAD_STATUSES, detectPlatform, isBusinessEmail, leadRejection, retentionDate, POSTS_CONFIG, buildPostQueries, buildPostSearchRequest, parsePostHits,
   MARKET_CONFIG, CONTACT_PATHS, SIGNALS_CONFIG, SKIN_CONFIG, SOCIAL_CONFIG, buildBuzz, buildSearchRequest, buildTrends, candidatesFrom, classifyBusiness, extractPublishedContacts, pagePlainText, parseSearchResults, rankBusinesses, robotsAllows, searchQueries, buzzTopics, platformInQuoteContext, dedupeItems, domainOf, guardrailReason, htmlToText, isSafePublicUrl, mergeAndRank, parseFeed,
   pickCandidates, quoteInText, regionConfidence, skinGuardrailReason, skinTopicsIn, withinDays,
   type BuzzLabel, type Candidate, type SearchProvider, type BuzzScope, type FeedItem, type Platform, type RawSignal, type Tone, type TrendLabel,
@@ -14,7 +14,7 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
   "Access-Control-Expose-Headers": "x-signals-build",
-  "x-signals-build": "signals-2026-12-24",
+  "x-signals-build": "signals-2026-12-25",
 };
 const GATEWAY_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
 const MODEL = "google/gemini-3-flash-preview";
@@ -634,6 +634,136 @@ async function runMarketAction(db: any, userId: string, body: Row) {
   }
 }
 
+/* ------------------------------ leads (consent first) ------------------------------ */
+
+const LEAD_COLS = "id,name,role,company,email,phone,website_domain,source_url,source_site,source_sentence,signal_id,reported_platform,lawful_basis,status,consent_at,retain_until,created_at";
+
+// deno-lint-ignore no-explicit-any
+async function loadSuppressions(db: any): Promise<Set<string>> {
+  const { data } = await db.from("signal_suppressions").select("key");
+  return new Set((data ?? []).map((r: Row) => String(r.key).toLowerCase()));
+}
+
+/** Business contacts the organisation itself publishes: home page, then contact/about/team pages. */
+async function publishedContactsFor(domain: string, deadline: number) {
+  const robots = await fetchText(`https://${domain}/robots.txt`, 100_000);
+  const out = { emails: [] as string[], phones: [] as string[], page: `https://${domain}/` };
+  if (!robotsAllows(robots, "/")) return null;
+  const home = await fetchText(`https://${domain}/`, 500_000);
+  if (!home) return null;
+  const add = (html: string) => { const c = extractPublishedContacts(html); out.emails.push(...c.emails.filter(isBusinessEmail)); out.phones.push(...c.phones); };
+  add(home);
+  for (const path of CONTACT_PATHS) {
+    if (Date.now() > deadline || (out.emails.length && out.phones.length)) break;
+    if (!robotsAllows(robots, path)) continue;
+    const html = await fetchText(`https://${domain}${path}`, 400_000);
+    if (html) { add(html); if (out.emails.length || out.phones.length) out.page = `https://${domain}${path}`; }
+    await sleep(PAUSE_MS);
+  }
+  out.emails = [...new Set(out.emails)]; out.phones = [...new Set(out.phones)];
+  return out;
+}
+
+// deno-lint-ignore no-explicit-any
+async function findLeadsAction(db: any, userId: string, body: Row) {
+  const signalIds = (Array.isArray(body.signal_ids) ? body.signal_ids : []).map(String).slice(0, 12);
+  const marketIds = (Array.isArray(body.market_ids) ? body.market_ids : []).map(String).slice(0, 20);
+  if (!signalIds.length && !marketIds.length) throw new HttpError(400, "Pick at least one signal or business.");
+  const deadline = Date.now() + 100_000;
+  // anything past its retention date without consent is deleted first
+  await db.from("signal_leads").delete().neq("status", "consented").lt("retain_until", new Date().toISOString());
+  const suppressed = await loadSuppressions(db);
+  const key = Deno.env.get("SEARCH_API_KEY");
+  const provider = (Deno.env.get("SEARCH_API_PROVIDER") || "tinyfish").toLowerCase() as SearchProvider;
+  const rows: Row[] = [];
+  const skipped: Record<string, number> = {};
+  const skip = (why: string) => { skipped[why] = (skipped[why] ?? 0) + 1; };
+
+  if (signalIds.length) {
+    const { data: sigs } = await db.from("signals").select("id,person,designation,company,evidence,sources").in("id", signalIds);
+    for (const s of (sigs ?? []) as Row[]) {
+      if (Date.now() > deadline) break;
+      const why = leadRejection({ name: s.person, role: s.designation, company: s.company, sentence: s.evidence });
+      if (why) { skip(why); continue; }
+      let domain: string | null = null;
+      if (key && ["tinyfish", "serper", "brave"].includes(provider)) {
+        try {
+          const req = buildSearchRequest(provider, `${s.company} official website India`, key);
+          const resp = await fetch(req.url, req.init);
+          if (resp.ok) domain = candidatesFrom(parseSearchResults(provider, await resp.json()), String(s.company))[0]?.domain ?? null;
+        } catch { /* no website found */ }
+      }
+      const pc = domain ? await publishedContactsFor(domain, deadline) : null;
+      const email = (pc?.emails ?? []).find((e) => !suppressed.has(e.toLowerCase()) && !suppressed.has(e.split("@")[1].toLowerCase())) ?? null;
+      const src = (s.sources as Row[] | null)?.[0];
+      rows.push({
+        lead_key: `${String(s.person).toLowerCase().trim()}|${domain ?? String(s.company).toLowerCase().trim()}`,
+        name: String(s.person).trim(), role: String(s.designation).trim().slice(0, 120), company: String(s.company).trim().slice(0, 160),
+        email, phone: pc?.phones[0] ?? null, website_domain: domain, source_url: src?.link ?? pc?.page ?? null, source_site: src?.domain ?? domain,
+        source_sentence: String(s.evidence).slice(0, 400), signal_id: s.id, reported_platform: detectPlatform(String(s.evidence))[0] ?? null,
+      });
+      await sleep(PAUSE_MS);
+    }
+  }
+
+  if (marketIds.length) {
+    const { data: biz } = await db.from("signal_market_businesses").select("id,domain,name,emails,phones,leaders,source_pages").in("id", marketIds);
+    for (const b of (biz ?? []) as Row[]) {
+      for (const l of (b.leaders ?? []) as Array<{ name: string; title: string }>) {
+        const sentence = `${l.name}, ${l.title}, listed on ${b.domain}'s own site`;
+        const why = leadRejection({ name: l.name, role: l.title, company: b.name, sentence });
+        if (why) { skip(why); continue; }
+        const email = ((b.emails ?? []) as string[]).find((e) => isBusinessEmail(e) && !suppressed.has(e.toLowerCase()) && !suppressed.has(e.split("@")[1].toLowerCase())) ?? null;
+        rows.push({
+          lead_key: `${l.name.toLowerCase().trim()}|${b.domain}`, name: l.name.trim(), role: l.title.slice(0, 120), company: String(b.name).slice(0, 160),
+          email, phone: ((b.phones ?? []) as string[])[0] ?? null, website_domain: b.domain, source_url: ((b.source_pages ?? []) as string[])[0] ?? `https://${b.domain}/`,
+          source_site: b.domain, source_sentence: sentence, signal_id: null, reported_platform: null,
+        });
+      }
+    }
+  }
+
+  let created = 0;
+  for (const r of rows) {
+    const { data: ex } = await db.from("signal_leads").select("id").eq("lead_key", r.lead_key).maybeSingle();
+    if (ex) {
+      await db.from("signal_leads").update({ email: r.email, phone: r.phone, source_url: r.source_url, source_sentence: r.source_sentence }).eq("id", ex.id);
+    } else {
+      const { data: ins, error } = await db.from("signal_leads").insert({ ...r, retain_until: retentionDate(), created_by: userId }).select("id").single();
+      if (error) throw new HttpError(500, error.message);
+      await db.from("signal_lead_events").insert({ lead_id: ins.id, event: "created", actor: userId });
+      created++;
+    }
+  }
+  const notes = ["Leads come from public articles and each organisation's own website. Nobody has been contacted: ask for consent first, then mark it here."];
+  const sk = Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ");
+  if (sk) notes.push(`Skipped: ${sk}.`);
+  if (rows.length && !rows.some((r) => r.email || r.phone)) notes.push("No published business contact was found for these organisations.");
+  return json({ stats: { created, updated: rows.length - created, skipped }, notes });
+}
+
+// deno-lint-ignore no-explicit-any
+async function leadStateAction(db: any, userId: string, body: Row) {
+  const status = String(body.status ?? "");
+  if (!LEAD_STATUSES.includes(status as typeof LEAD_STATUSES[number])) throw new HttpError(400, "Unknown status");
+  const { data: lead } = await db.from("signal_leads").select("id,email").eq("id", String(body.id ?? "")).maybeSingle();
+  if (!lead) throw new HttpError(404, "Lead not found");
+  await db.from("signal_leads").update({ status, consent_at: status === "consented" ? new Date().toISOString() : null }).eq("id", lead.id);
+  if ((status === "declined" || status === "unsubscribed") && lead.email) await db.from("signal_suppressions").upsert({ key: String(lead.email).toLowerCase() });
+  await db.from("signal_lead_events").insert({ lead_id: lead.id, event: `status:${status}`, actor: userId });
+  return json({ ok: true });
+}
+
+// deno-lint-ignore no-explicit-any
+async function leadRemoveAction(db: any, userId: string, body: Row) {
+  const { data: lead } = await db.from("signal_leads").select("id,email").eq("id", String(body.id ?? "")).maybeSingle();
+  if (!lead) throw new HttpError(404, "Lead not found");
+  if (lead.email) await db.from("signal_suppressions").upsert({ key: String(lead.email).toLowerCase() });
+  await db.from("signal_leads").delete().eq("id", lead.id);
+  await db.from("signal_lead_events").insert({ lead_id: null, event: "removed", actor: userId });
+  return json({ ok: true });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
@@ -653,6 +783,9 @@ Deno.serve(async (req) => {
       case "run_trends": return await runTrendsAction(db, user.id, body);
       case "run_buzz": return await runBuzzAction(db, user.id, body);
       case "run_market_map": return await runMarketAction(db, user.id, body);
+      case "find_leads": return await findLeadsAction(db, user.id, body);
+      case "lead_state": return await leadStateAction(db, user.id, body);
+      case "lead_remove": return await leadRemoveAction(db, user.id, body);
       default: return json({ error: "Unknown action" }, 400);
     }
   } catch (e) {

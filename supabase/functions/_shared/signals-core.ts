@@ -753,3 +753,49 @@ export function parsePostHits(provider: SearchProvider, data: any): PostHit[] {
   }
   return out;
 }
+
+/* ------------------------------ leads (consent-first) ------------------------------ */
+// A lead is a person named in a professional role, with business contact details the organisation itself
+// published. Never a private individual, never a health detail, never contacted before consent.
+
+export type LeadStatus = "not_contacted" | "consent_requested" | "consented" | "declined" | "unsubscribed";
+export const LEAD_STATUSES: LeadStatus[] = ["not_contacted", "consent_requested", "consented", "declined", "unsubscribed"];
+export const LEAD_RETENTION_DAYS = 90;
+
+const FREE_MAIL = /@(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|rediffmail|icloud|aol|proton|protonmail|msn)\./i;
+const PRO_ROLE = /\b(founder|co-?founder|owner|proprietor|partner|managing director|md\b|ceo|cfo|coo|cmo|chairman|chairperson|president|vice president|vp\b|director|head of|head,|chief|general manager|gm\b|manager|dermatologist|cosmetologist|trichologist|plastic surgeon|consultant|doctor|dr\.?|medical director|procurement|sales head|distributor|brand manager)\b/i;
+const HEALTH_WORD = /\b(acne|pimple|eczema|psoriasis|vitiligo|melasma|pigmentation|rash|fungal|ringworm|scabies|alopecia|hair loss|hair fall|patient|diagnos\w*|suffer\w*|my skin|his skin|her skin|condition)\b/i;
+
+/** Work email only: free-mail addresses are personal. */
+export const isBusinessEmail = (email: string) => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email) && !FREE_MAIL.test(email);
+
+export interface LeadCandidate { name: string; role: string; company: string; sentence: string }
+
+/** A lead needs a real name, a professional role, an organisation, and a sentence with no health detail. */
+export function leadRejection(c: Partial<LeadCandidate>): string | null {
+  const name = String(c.name ?? "").trim();
+  if (name.split(/\s+/).filter(Boolean).length < 2) return "no full name";
+  if (!PRO_ROLE.test(String(c.role ?? ""))) return "no professional role";
+  if (!String(c.company ?? "").trim()) return "no organisation";
+  if (HEALTH_WORD.test(`${c.sentence ?? ""} ${c.role ?? ""}`)) return "mentions a health detail";
+  return null;
+}
+
+export function retentionDate(now = Date.now(), days = LEAD_RETENTION_DAYS): string {
+  return new Date(now + days * 86400_000).toISOString();
+}
+
+/** Exports and sends need consent and no suppression. */
+export function canContact(status: LeadStatus, email: string | null, suppressed: Set<string>): boolean {
+  if (status !== "consented") return false;
+  const e = (email ?? "").toLowerCase();
+  return !(e && (suppressed.has(e) || suppressed.has(e.split("@")[1] ?? "")));
+}
+
+/** Leads past retention without consent are deleted. */
+export const isExpired = (status: LeadStatus, retainUntil: string, now = Date.now()) => status !== "consented" && new Date(retainUntil).getTime() < now;
+
+/** The permission request a person sends. It asks; it does not market. */
+export function consentRequestText(lead: { name: string; company: string; source_site: string | null }, sender: string): string {
+  return `Subject: May we stay in touch? (${sender})\n\nHello ${lead.name.split(" ")[0]},\n\nWe came across your name in connection with ${lead.company}${lead.source_site ? ` on ${lead.source_site}` : ""}. We would like to send you occasional business updates relevant to your work.\n\nMay we do that? Reply YES to agree. If not, reply NO or ignore this email and we will delete your details within 90 days. You can ask us at any time to remove your details.\n\nThank you,\n${sender}`;
+}
