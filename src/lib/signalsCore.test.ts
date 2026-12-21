@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
-  REGION_TIERS, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
+  REGION_TIERS, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -262,5 +262,34 @@ describe("skin market map", () => {
     expect(r.emails).toEqual(["info@glowskin.in"]);
     expect(r.phones).toEqual(["+91 824 2456789"]);
     expect(r.leaders[0]).toMatchObject({ name: "Dr. Asha Rao" });
+  });
+});
+
+describe("direct public posts", () => {
+  it("accepts single posts and rejects profiles", () => {
+    expect(isPostUrl("https://instagram.com/p/C8L-t9FMDOV")).toBe(true);
+    expect(isPostUrl("https://www.instagram.com/reel/DctK00OysOS/")).toBe(true);
+    expect(isPostUrl("https://instagram.com/dr.prajnashetty.skin")).toBe(false);
+    expect(isPostUrl("https://linkedin.com/in/snigdhahegde")).toBe(false);
+    expect(isPostUrl("https://www.linkedin.com/posts/acme-foods_hiring-activity-123")).toBe(true);
+    expect(isPostUrl("https://www.facebook.com/glowclinic/posts/123")).toBe(true);
+  });
+  it("keeps only business-page posts and strips handles, phones and links", () => {
+    const hits = parsePostHits("tinyfish", { results: [
+      { url: "https://instagram.com/p/AAA", title: "Glow Skin Clinic (@glowskin) • Instagram photo", snippet: "Acne and pigmentation treatment with laser. Book now on 9876543210 #acne #mangalore @glowskin https://glow.in", date: "2026-11-03T12:51:53Z" },
+      { url: "https://instagram.com/p/BBB", title: "Ravi Kumar on Instagram", snippet: "My acne is terrible and nothing seems to work for me this year at all", date: null },
+      { url: "https://instagram.com/glowskin", title: "Glow Skin Clinic", snippet: "Acne and pigmentation treatment with laser, book your appointment today", date: null },
+    ] });
+    expect(hits).toHaveLength(1);
+    expect(hits[0].platform).toBe("instagram");
+    expect(hits[0].snippet).not.toMatch(/9876|@glow|https|#/);
+    expect(hits[0].raw).toContain("#mangalore");
+  });
+  it("covers all three platforms in a capped run and keeps news and direct cards apart", () => {
+    const qs = buildPostQueries("skin", 6);
+    expect(new Set(qs.map((q) => q.platform)).size).toBe(3);
+    const base = { topic: "Acne & breakouts", platform: "instagram" as const, published: null, region: "mangalore" as const, evidence: "acne treatment with laser for pigmentation and scars" };
+    const cards = buildBuzz([{ ...base, link: "https://a.com/1", domain: "a.com" }, { ...base, source: "direct" as const, link: "https://instagram.com/p/1", domain: "instagram.com" }]);
+    expect(cards.map((c) => c.source).sort()).toEqual(["direct", "news"]);
   });
 });

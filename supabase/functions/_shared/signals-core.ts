@@ -465,18 +465,18 @@ export function looksLikeNamesPerson(text: string): boolean {
 
 export interface BuzzLabel {
   topic: string; platform: Platform | null; published: string | null; link: string; domain: string; evidence: string;
-  region: RegionConfidence; role?: string | null; angle?: string; why?: string;
+  region: RegionConfidence; role?: string | null; angle?: string; why?: string; source?: "news" | "direct";
 }
 export interface BuzzCard {
   topic: string; platform: Platform | "none"; mentions: number; outlets: number; region: RegionConfidence; figure_role: string | null;
   examples: string[]; quote_withheld: boolean; sources: Array<{ link: string; domain: string; published: string | null }>;
-  why_now: string; campaign_angle: string; score: number; reliability: Reliability; reliability_reason: string;
+  why_now: string; campaign_angle: string; score: number; reliability: Reliability; reliability_reason: string; source?: "news" | "direct";
 }
 
 /** Groups verified labels by topic and platform, counts in code, never keeps quotes that name a person. */
 export function buildBuzz(labels: BuzzLabel[], now = Date.now(), max = SOCIAL_CONFIG.maxItems): BuzzCard[] {
   const groups = new Map<string, BuzzLabel[]>();
-  for (const l of labels) groups.set(`${l.topic}|${l.platform ?? "none"}`, [...(groups.get(`${l.topic}|${l.platform ?? "none"}`) || []), l]);
+  for (const l of labels) { const k = `${l.topic}|${l.platform ?? "none"}|${l.source ?? "news"}`; groups.set(k, [...(groups.get(k) || []), l]); }
   const out: BuzzCard[] = [];
   for (const arr of groups.values()) {
     const sorted = [...arr].sort((a, b) => (b.published || "").localeCompare(a.published || ""));
@@ -493,7 +493,7 @@ export function buildBuzz(labels: BuzzLabel[], now = Date.now(), max = SOCIAL_CO
       figure_role: role && !looksLikeNamesPerson(role) ? String(role).slice(0, 60) : null,
       examples: safe.slice(0, 2), quote_withheld: safe.length < Math.min(2, sorted.length),
       sources, why_now: lead?.why ?? "", campaign_angle: lead?.angle ?? "",
-      score: r.score, reliability: r.reliability, reliability_reason: r.reason,
+      score: r.score, reliability: r.reliability, reliability_reason: r.reason, source: sorted[0].source ?? "news",
     });
   }
   return out.sort((a, b) => b.score - a.score || b.mentions - a.mentions).slice(0, max);
@@ -675,3 +675,81 @@ export function rankBusinesses<T extends { classification: BizClass }>(rows: T[]
 /** Display order for the combined "Find Signals" view. */
 export const REGION_TIERS: RegionConfidence[] = ["mangalore", "udupi", "karnataka", "south_india", "india"];
 export const REGION_TIER_LABEL: Record<RegionConfidence, string> = { mangalore: "Mangalore", udupi: "Udupi", karnataka: "Karnataka", south_india: "South India", india: "India" };
+
+/* ------------------------------ direct posts (public web search) ------------------------------ */
+// Public posts from LinkedIn, Facebook and Instagram that a web search index already lists, found with a
+// search API (the same SEARCH_API_KEY as the market map). No platform page is ever opened or logged in to.
+// Only posts from business, clinic, brand and company pages are kept; personal posts are dropped.
+
+export type PostPlatform = "instagram" | "linkedin" | "facebook";
+export const POST_PLATFORMS: Record<PostPlatform, string> = { instagram: "instagram.com", linkedin: "linkedin.com", facebook: "facebook.com" };
+
+export const POSTS_CONFIG = {
+  maxSearches: 9,
+  maxPostsToLabel: 24,
+  skin: { topics: ["acne treatment", "pigmentation", "hair fall treatment", "laser skin treatment", "skin care tips"], places: ["Mangalore", "Udupi", "Karnataka"] },
+  fmcg: { topics: ["FMCG hiring", "packaged food price hike", "consumer brand revenue growth", "new snack product launch", "retail store expansion"], places: ["South India", "Karnataka", "Mangalore"] },
+};
+
+export const BUSINESS_HINT = /(clinic|hospital|skin|hair|derma|cosmet|aesthetic|laser|care\b|official|brand|store|pvt|ltd|studio|salon|spa\b|foods?|spices?|retail|industries|company|corp|enterprises|products)/i;
+
+export interface PostHit { platform: PostPlatform; url: string; title: string; snippet: string; raw: string; date: string | null }
+
+export function postPlatformOf(url: string): PostPlatform | null {
+  const host = domainOf(url);
+  for (const [p, d] of Object.entries(POST_PLATFORMS) as Array<[PostPlatform, string]>) if (host === d || host.endsWith("." + d)) return p;
+  return null;
+}
+
+/** A single post, not a profile or company page. */
+export function isPostUrl(url: string): boolean {
+  const p = postPlatformOf(url);
+  let path = "";
+  try { path = new URL(url).pathname; } catch { return false; }
+  if (p === "instagram") return /^\/(p|reel|tv)\/[\w-]+/.test(path);
+  if (p === "linkedin") return /^\/(posts|pulse)\//.test(path);
+  if (p === "facebook") return /\/(posts|photos|videos|reel|watch)\b|permalink/.test(path);
+  return false;
+}
+
+/** Round-robin over platforms so a capped run covers all three. */
+export function buildPostQueries(domain: "skin" | "fmcg", max = POSTS_CONFIG.maxSearches): Array<{ platform: PostPlatform; query: string }> {
+  const cfg = POSTS_CONFIG[domain];
+  const platforms = Object.keys(POST_PLATFORMS) as PostPlatform[];
+  const out: Array<{ platform: PostPlatform; query: string }> = [];
+  for (let i = 0; out.length < max && i < cfg.topics.length * platforms.length; i++) {
+    const platform = platforms[i % platforms.length];
+    const topic = cfg.topics[Math.floor(i / platforms.length) % cfg.topics.length];
+    out.push({ platform, query: `${topic} ${cfg.places[Math.floor(i / platforms.length) % cfg.places.length]}` });
+  }
+  return out;
+}
+
+export function buildPostSearchRequest(provider: SearchProvider, platform: PostPlatform, query: string, key: string) {
+  const site = POST_PLATFORMS[platform];
+  if (provider === "tinyfish") {
+    return { url: `https://api.search.tinyfish.ai?${new URLSearchParams({ query: `${query} site:${site}`, location: "IN", include_domains: site })}`, init: { method: "GET", headers: { "X-API-Key": key, Accept: "application/json" } } };
+  }
+  return buildSearchRequest(provider, `${query} site:${site}`, key);
+}
+
+// deno-lint-ignore no-explicit-any
+export function parsePostHits(provider: SearchProvider, data: any): PostHit[] {
+  // deno-lint-ignore no-explicit-any
+  const rows: any[] = provider === "serper" ? data?.organic : provider === "brave" ? data?.web?.results : data?.results;
+  const out: PostHit[] = [];
+  const seen = new Set<string>();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const url = String(r?.url ?? r?.link ?? "");
+    const platform = postPlatformOf(url);
+    const title = String(r?.title ?? "");
+    if (!platform || !isPostUrl(url) || seen.has(url) || !BUSINESS_HINT.test(title)) continue; // business pages only
+    const raw = decodeEntities(String(r?.snippet ?? r?.description ?? ""));
+    const snippet = stripIdentity(raw);
+    if (snippet.length < 40) continue;
+    seen.add(url);
+    const d = r?.date ?? r?.page_age ?? null;
+    out.push({ platform, url, title, snippet, date: d && !Number.isNaN(Date.parse(String(d))) ? new Date(String(d)).toISOString() : null, raw });
+  }
+  return out;
+}

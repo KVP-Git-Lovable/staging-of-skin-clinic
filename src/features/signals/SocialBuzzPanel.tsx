@@ -42,8 +42,8 @@ function BuzzCard({ b, onChanged }: { b: BuzzRow; onChanged: () => void }) {
             </p>
             <h3 className="text-base font-semibold leading-snug">{b.topic}</h3>
             <p className="text-sm">
-              <Badge variant="secondary" className="mr-2">{b.platform === "none" ? "No platform named" : `Source: ${PLATFORM_LABEL[b.platform]}`}</Badge>
-              {b.platform !== "none" && <span className="text-muted-foreground">as reported by {publishers}</span>}
+              <Badge variant="secondary" className="mr-2">{b.source === "direct" ? `Direct post on ${PLATFORM_LABEL[b.platform]}` : b.platform === "none" ? "No platform named" : `Source: ${PLATFORM_LABEL[b.platform]}`}</Badge>
+              {b.platform !== "none" && b.source !== "direct" && <span className="text-muted-foreground">as reported by {publishers}</span>}
             </p>
             {b.figure_role && <p className="text-xs text-muted-foreground">About: {b.figure_role}</p>}
           </div>
@@ -55,7 +55,7 @@ function BuzzCard({ b, onChanged }: { b: BuzzRow; onChanged: () => void }) {
         {b.campaign_angle && <p className="text-sm"><span className="font-medium">Campaign angle: </span>{b.campaign_angle}</p>}
         {b.examples.map((q) => <blockquote key={q} className="border-l-2 border-primary/40 pl-3 text-sm italic text-muted-foreground">“{q}”</blockquote>)}
         {b.quote_withheld && <p className="text-xs text-muted-foreground">Some quotes are withheld because they name a person. Open the article to read it.</p>}
-        <p className="text-xs text-muted-foreground">Reported by news; not checked on the platform. {b.reliability_reason ? `Reliability: ${b.reliability_reason}.` : ""}</p>
+        <p className="text-xs text-muted-foreground">{b.source === "direct" ? "Public post from a business page, found by web search. No platform page was opened and personal accounts are skipped." : "Reported by news; not checked on the platform."} {b.reliability_reason ? `Reliability: ${b.reliability_reason}.` : ""}</p>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
           {b.sources.map((x) => (
             <a key={x.link} href={x.link} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
@@ -92,7 +92,8 @@ export default function SocialBuzzPanel() {
     onSuccess: (r) => { setRunId(r.run_id); setNotes(r.notes ?? []); },
     onError: (e: Error) => toast.error(e.message),
   });
-  const shown = useMemo(() => (current.data ?? []).filter((b) => platform === "all" || b.platform === platform), [current.data, platform]);
+  const [source, setSource] = useState("all");
+  const shown = useMemo(() => (current.data ?? []).filter((b) => (platform === "all" || b.platform === platform) && (source === "all" || (b.source ?? "news") === source)), [current.data, platform, source]);
   return (
     <div className="space-y-4">
       <div>
@@ -135,6 +136,14 @@ export default function SocialBuzzPanel() {
       </Card>
       {notes.length > 0 && <Card className="border-dashed"><CardContent className="space-y-1 py-3 text-xs text-muted-foreground">{notes.map((n) => <p key={n}>{n}</p>)}</CardContent></Card>}
       {runId && (
+        <div className="flex flex-wrap gap-3">
+        <div className="max-w-xs space-y-1">
+          <Label className="text-xs">Source</Label>
+          <Select value={source} onValueChange={setSource}>
+            <SelectTrigger className="h-9 w-48"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="all">All</SelectItem><SelectItem value="news">Reported by news</SelectItem><SelectItem value="direct">Direct public posts</SelectItem></SelectContent>
+          </Select>
+        </div>
         <div className="max-w-xs space-y-1">
           <Label className="text-xs">Show platform</Label>
           <Select value={platform} onValueChange={setPlatform}>
@@ -144,6 +153,7 @@ export default function SocialBuzzPanel() {
               {(Object.keys(PLATFORM_LABEL) as Platform[]).map((p) => <SelectItem key={p} value={p}>{PLATFORM_LABEL[p]}</SelectItem>)}
             </SelectContent>
           </Select>
+        </div>
         </div>
       )}
       {runId && (current.isLoading

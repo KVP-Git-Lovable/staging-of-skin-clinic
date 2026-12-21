@@ -36,7 +36,7 @@ export type BuzzScope = "weddings" | "skin" | "both";
 export interface BuzzRow {
   id: string; run_id: string; rank: number; topic: string; platform: Platform; mentions: number; outlets: number;
   region: RegionTier; figure_role: string | null; examples: string[]; quote_withheld: boolean;
-  sources: SignalSource[]; why_now: string | null; campaign_angle: string | null;
+  sources: SignalSource[]; why_now: string | null; campaign_angle: string | null; source?: "news" | "direct";
   score: number; reliability: Reliability; reliability_reason: string | null; state: SignalState; created_at: string;
 }
 export interface BuzzRunInput { prompt: string; days?: number; scope: BuzzScope }

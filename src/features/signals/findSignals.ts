@@ -65,7 +65,7 @@ export async function loadItems(runs: FindState["runs"]): Promise<FindItem[]> {
   ]);
   for (const n of news) items.push({ key: `n${n.id}`, section: "news", tier: regionConfidence(`${n.region ?? ""} ${n.company ?? ""} ${n.headline} ${n.pain_point}`), title: n.headline, detail: n.pain_point, score: n.score, reliability: n.reliability, link: n.sources[0]?.link ?? null, domain: n.sources[0]?.domain ?? null });
   for (const t of trends) items.push({ key: `t${t.id}`, section: "skin", tier: t.region, title: t.topic, detail: t.why_now ?? `${t.mentions} mentions, ${t.direction}`, score: t.score, reliability: t.reliability, link: t.sources[0]?.link ?? null, domain: t.sources[0]?.domain ?? null });
-  for (const b of buzz) items.push({ key: `b${b.id}`, section: "buzz", tier: b.region, title: b.topic, detail: b.why_now ?? "", score: b.score, reliability: b.reliability, link: b.sources[0]?.link ?? null, domain: b.sources[0]?.domain ?? null });
+  for (const b of buzz) items.push({ key: `b${b.id}`, section: "buzz", tier: b.region, title: b.topic, detail: `${b.source === "direct" ? "Direct post: " : ""}${b.why_now ?? ""}`, score: b.score, reliability: b.reliability, link: b.sources[0]?.link ?? null, domain: b.sources[0]?.domain ?? null });
   for (const m of market) {
     const tier = regionConfidence(`${m.city ?? ""} ${m.places.join(" ")}`);
     items.push({ key: `m${m.id}`, section: "market", tier: tier === "india" || tier === "south_india" ? "karnataka" : tier, title: m.name, detail: `${m.biz_type}${m.treatments.length ? ": " + m.treatments.slice(0, 5).join(", ") : ""}`, score: 40 + Math.min(40, m.treatments.length * 5), reliability: null, link: `https://${m.domain}`, domain: m.domain });
