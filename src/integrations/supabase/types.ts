@@ -6388,6 +6388,98 @@ export type Database = {
           },
         ]
       }
+      signal_lead_events: {
+        Row: {
+          actor: string | null
+          at: string
+          event: string
+          id: string
+          lead_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          actor?: string | null
+          at?: string
+          event: string
+          id?: string
+          lead_id?: string | null
+        }
+        Update: {
+          actor?: string | null
+          at?: string
+          event?: string
+          id?: string
+          lead_id?: string | null
+        }
+        Relationships: []
+      }
+      signal_leads: {
+        Row: {
+          company: string
+          consent_at: string | null
+          created_at: string
+          created_by: string | null
+          email: string | null
+          id: string
+          lawful_basis: string
+          lead_key: string
+          name: string
+          phone: string | null
+          reported_platform: string | null
+          retain_until: string
+          role: string
+          signal_id: string | null
+          source_sentence: string | null
+          source_site: string | null
+          source_url: string | null
+          status: string
+          website_domain: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          company: string
+          consent_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          email?: string | null
+          id?: string
+          lawful_basis?: string
+          lead_key: string
+          name: string
+          phone?: string | null
+          reported_platform?: string | null
+          retain_until: string
+          role: string
+          signal_id?: string | null
+          source_sentence?: string | null
+          source_site?: string | null
+          source_url?: string | null
+          status?: string
+          website_domain?: string | null
+        }
+        Update: {
+          company?: string
+          consent_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          email?: string | null
+          id?: string
+          lawful_basis?: string
+          lead_key?: string
+          name?: string
+          phone?: string | null
+          reported_platform?: string | null
+          retain_until?: string
+          role?: string
+          signal_id?: string | null
+          source_sentence?: string | null
+          source_site?: string | null
+          source_url?: string | null
+          status?: string
+          website_domain?: string | null
+        }
+        Relationships: []
+      }
       signal_market_businesses: {
         Row: {
           address: string | null
@@ -6516,6 +6608,22 @@ export type Database = {
           prompt?: string
           stats?: NonNullable<Json>
           status?: string
+        }
+        Relationships: []
+      }
+      signal_suppressions: {
+        Row: {
+          created_at: string
+          key: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          key: string
+        }
+        Update: {
+          created_at?: string
+          key?: string
         }
         Relationships: []
       }
