@@ -494,3 +494,176 @@ export function buildBuzz(labels: BuzzLabel[], now = Date.now(), max = SOCIAL_CO
   }
   return out.sort((a, b) => b.score - a.score || b.mentions - a.mentions).slice(0, max);
 }
+
+/* ------------------------------ skin market map ------------------------------ */
+// Finds BUSINESSES around skin (clinics, brands, salons) from their own public websites, the same
+// method as the smb-leads job: search "<category> in <city>", keep only each business's own domain,
+// read its home page (robots.txt respected), classify it with word lists, keep only the contacts it
+// publishes itself. Never social media, never individuals' phone numbers, never patients.
+
+export type BizType = "clinic" | "brand" | "salon" | "other";
+export type SearchProvider = "tinyfish" | "serper" | "brave";
+
+export const MARKET_CONFIG = {
+  categories: [
+    "dermatologist clinic", "skin clinic", "cosmetology clinic", "aesthetic clinic", "laser hair removal",
+    "hair transplant clinic", "skin care brand", "ayurvedic skin care", "beauty salon and spa",
+  ],
+  cities: ["Mangaluru", "Udupi", "Manipal", "Puttur", "Mysuru", "Bengaluru", "Hubballi", "Belagavi", "Davanagere", "Shivamogga"],
+  maxSearchesPerRun: 40,
+  maxPagesPerRun: 60,
+  resultsPerSearch: 10,
+  /** directories, marketplaces, news, social and similar hosts are never a business's own site */
+  blockedHosts: /(^|\.)(practo|justdial|lybrate|sulekha|indiamart|tradeindia|yellowpages|asklaila|credihealth|docprime|1mg|pharmeasy|netmeds|amazon|flipkart|nykaa|myntra|meesho|wikipedia|quora|reddit|medium|youtube|facebook|instagram|linkedin|twitter|x|pinterest|tiktok|whatsapp|blogspot|wordpress|wixsite|google|bing|yahoo|timesofindia|indiatimes|thehindu|deccanherald|hindustantimes|ndtv|livemint|economictimes|moneycontrol|zaubacorp|tofler|ambitionbox|glassdoor|naukri|indeed|urbancompany|urbanclap|magicpin|zomato|swiggy|bookmyshow|mouthshut|trustpilot|apollo247|apollohospitals|manipalhospitals|fortishealthcare|maxhealthcare|narayanahealth|aster|kmchospital)\.[a-z.]+$|\.(gov|nic|edu|ac)\.in$|\.gov$|\.edu$/i,
+  skinWords: /\b(skin|derma|dermatolog|cosmetolog|aesthetic|acne|pigmentation|laser|hair\s?fall|hair\s?transplant|hair\s?removal|botox|filler|peel|facial|anti[- ]aging|scar|mole|wart|psoriasis|eczema|vitiligo|melasma|glow|beauty|cosmetic)\w*/gi,
+  treatments: [
+    "acne", "pigmentation", "melasma", "laser hair removal", "hair transplant", "hair fall", "hair loss", "prp", "botox", "fillers",
+    "chemical peel", "hydrafacial", "microneedling", "mesotherapy", "scar treatment", "stretch marks", "mole removal", "wart removal",
+    "tattoo removal", "vitiligo", "psoriasis", "eczema", "anti-aging", "skin whitening", "skin brightening", "dandruff", "nail treatment", "bridal package",
+  ],
+  clinicWords: /\b(clinic|dermatolog\w*|cosmetolog\w*|aesthetic\w*|doctor|dr\.?|mbbs|md\b|consultation|appointment|hospital)\b/gi,
+  brandWords: /\b(buy now|add to cart|shop|products?|ingredients|cruelty[- ]free|serum|moisturi[sz]er|sunscreen|face wash|cream|ayurved\w*|herbal)\b/gi,
+  salonWords: /\b(salon|spa|beauty parlou?r|makeup|bridal|hair\s?cut|manicure|pedicure|threading|waxing)\b/gi,
+  placeWords: ["mangalore", "mangaluru", "udupi", "manipal", "puttur", "kundapura", "karkala", "bantwal", "surathkal", "kasaragod", "karnataka", "bengaluru", "bangalore", "mysuru", "mysore", "hubballi", "hubli", "belagavi", "belgaum", "davanagere", "shivamogga", "shimoga", "dakshina kannada"],
+  bigSigns: /\b(nse|bse)[: ]|investor relations|annual report|\b\d{1,3},\d{3}\+? employees|\b[1-9]\d{2,}\+? (clinics|centres|centers|outlets|stores)\b|pan[- ]india presence|multinational/i,
+};
+
+/** Whole-page text including header and footer (addresses usually live there). */
+export function pagePlainText(html: string): string {
+  return decodeEntities(html.replace(/<(script|style|noscript|svg)[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+}
+
+/** The business's own domain, or null for directories, marketplaces, news, social and government hosts. */
+export function homeDomainOf(url: string): string | null {
+  const host = domainOf(url);
+  if (!host || !host.includes(".")) return null;
+  if (MARKET_CONFIG.blockedHosts.test(host)) return null;
+  return host;
+}
+
+export function searchQueries(categories: string[], cities: string[], max: number, skip: Set<string> = new Set()): string[] {
+  const out: string[] = [];
+  // interleave so a capped run still covers every city before repeating a category
+  for (const cat of categories) for (const city of cities) {
+    const q = `${cat} in ${city} Karnataka`;
+    if (!skip.has(q.toLowerCase())) out.push(q);
+  }
+  const step = Math.max(1, Math.floor(out.length / Math.max(1, max)));
+  const picked: string[] = [];
+  for (let i = 0; i < out.length && picked.length < max; i += step) picked.push(out[i]);
+  return picked;
+}
+
+export function buildSearchRequest(provider: SearchProvider, query: string, key: string): { url: string; init: { method: string; headers: Record<string, string>; body?: string } } {
+  if (provider === "serper") {
+    return { url: "https://google.serper.dev/search", init: { method: "POST", headers: { "X-API-KEY": key, "Content-Type": "application/json" }, body: JSON.stringify({ q: query, gl: "in", num: MARKET_CONFIG.resultsPerSearch }) } };
+  }
+  if (provider === "brave") {
+    return { url: `https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: query, country: "IN", count: String(MARKET_CONFIG.resultsPerSearch) })}`, init: { method: "GET", headers: { "X-Subscription-Token": key, Accept: "application/json" } } };
+  }
+  return { url: `https://api.search.tinyfish.ai?${new URLSearchParams({ query, location: "IN" })}`, init: { method: "GET", headers: { "X-API-Key": key, Accept: "application/json" } } };
+}
+
+// deno-lint-ignore no-explicit-any
+export function parseSearchResults(provider: SearchProvider, data: any): Array<{ url: string; title: string }> {
+  // deno-lint-ignore no-explicit-any
+  const rows: any[] = provider === "serper" ? data?.organic : provider === "brave" ? data?.web?.results : data?.results;
+  return (Array.isArray(rows) ? rows : [])
+    .map((r) => ({ url: String(r?.url ?? r?.link ?? ""), title: String(r?.title ?? "") }))
+    .filter((r) => r.url);
+}
+
+export interface Candidate { domain: string; name: string; query: string }
+
+/** Top results of one search -> own-domain candidates (one per domain). */
+export function candidatesFrom(results: Array<{ url: string; title: string }>, query: string): Candidate[] {
+  const seen = new Set<string>();
+  const out: Candidate[] = [];
+  for (const r of results.slice(0, MARKET_CONFIG.resultsPerSearch)) {
+    const domain = homeDomainOf(r.url);
+    if (!domain || seen.has(domain)) continue;
+    seen.add(domain);
+    const name = (r.title.split(/\s[|\-–:]\s/)[0] || domain).trim().slice(0, 120);
+    out.push({ domain, name: name || domain, query });
+  }
+  return out;
+}
+
+/** robots.txt: may a generic crawler fetch this path? Longest matching rule wins; Allow wins ties. */
+export function robotsAllows(robotsTxt: string | null, path: string): boolean {
+  if (!robotsTxt) return true;
+  let applies = false, sawAgent = false;
+  const rules: Array<{ allow: boolean; pat: string }> = [];
+  for (const raw of robotsTxt.split(/\r?\n/)) {
+    const line = raw.replace(/#.*/, "").trim();
+    const m = line.match(/^([a-z-]+)\s*:\s*(.*)$/i);
+    if (!m) continue;
+    const k = m[1].toLowerCase(), v = m[2].trim();
+    if (k === "user-agent") { if (!sawAgent) applies = false; sawAgent = true; if (v === "*") applies = true; }
+    else { sawAgent = false; if (applies && (k === "allow" || k === "disallow") && v) rules.push({ allow: k === "allow", pat: v }); }
+  }
+  let best: { allow: boolean; len: number } | null = null;
+  for (const r of rules) {
+    const re = new RegExp("^" + r.pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\\\$$/, "$"));
+    if (re.test(path) && (!best || r.pat.length > best.len || (r.pat.length === best.len && r.allow))) best = { allow: r.allow, len: r.pat.length };
+  }
+  return best ? best.allow : true;
+}
+
+export interface BizClass {
+  type: BizType; treatments: string[]; places: string[]; skin_hits: number; doctors: number; branch_hint: boolean;
+  big: boolean; size_band: "small" | "mid" | "large"; keep: boolean; why_not?: string;
+}
+
+const count = (re: RegExp, text: string) => (text.match(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g")) || []).length;
+
+export function classifyBusiness(text: string, title = ""): BizClass {
+  const t = `${title} ${text}`.slice(0, 20000);
+  const lower = t.toLowerCase();
+  const skin_hits = count(MARKET_CONFIG.skinWords, t);
+  const treatments = MARKET_CONFIG.treatments.filter((w) => lower.includes(w));
+  const places = MARKET_CONFIG.placeWords.filter((w) => new RegExp(`\\b${w}\\b`).test(lower));
+  const scores = { clinic: count(MARKET_CONFIG.clinicWords, t), brand: count(MARKET_CONFIG.brandWords, t), salon: count(MARKET_CONFIG.salonWords, t) };
+  const top = (Object.entries(scores) as Array<[BizType, number]>).sort((a, b) => b[1] - a[1])[0];
+  const type: BizType = top[1] >= 3 ? top[0] : "other";
+  const doctors = new Set((t.match(/\bDr\.?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}/g) || []).map((s) => s.toLowerCase())).size;
+  const branch_hint = /\b(our (branches|centres|centers|clinics|locations)|\d+\s+(branches|centres|centers|clinics))\b/i.test(t);
+  const big = MARKET_CONFIG.bigSigns.test(t);
+  const size_band = big ? "large" : (doctors >= 5 || branch_hint) ? "mid" : "small";
+  let why_not: string | undefined;
+  if (skin_hits < 3) why_not = "not about skin";
+  else if (!places.length) why_not = "no Karnataka place named";
+  else if (big) why_not = "large company";
+  return { type, treatments, places, skin_hits, doctors, branch_hint, big, size_band, keep: !why_not, why_not };
+}
+
+export interface PublishedContacts { emails: string[]; phones: string[]; leaders: Array<{ name: string; title: string }>; address: string | null }
+
+const GENERIC_MAIL = /^(noreply|no-reply|donotreply|sentry|wixpress|example)@|@(example|sentry|wixpress)\./i;
+
+/** Only what the business itself publishes. Landline/office style numbers are kept; personal-looking mobiles are not collected separately: the page's own tel links and contact lines only. */
+export function extractPublishedContacts(html: string): PublishedContacts {
+  const emails = new Set<string>();
+  for (const m of html.matchAll(/mailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g)) emails.add(m[1].toLowerCase());
+  for (const m of pagePlainText(html).matchAll(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g)) if (!/\.(png|jpe?g|gif|svg|webp)$/i.test(m[0])) emails.add(m[0].toLowerCase());
+  const phones = new Set<string>();
+  for (const m of html.matchAll(/tel:([+\d][\d\s().-]{6,17}\d)/g)) phones.add(m[1].replace(/\s+/g, " ").trim());
+  const text = pagePlainText(html);
+  const leaders: Array<{ name: string; title: string }> = [];
+  for (const m of text.matchAll(/\b((?:Dr\.?|Prof\.?)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z.]+){0,3})\s*[,\-–|(]?\s*((?:Founder|Co-?Founder|Chief|Director|Managing Director|Consultant|Dermatologist|Cosmetologist|Trichologist|Plastic Surgeon|Medical Director)[A-Za-z ]{0,40})/g)) {
+    const name = m[1].replace(/\s+/g, " ").trim();
+    if (!leaders.some((l) => l.name === name)) leaders.push({ name, title: m[2].trim().replace(/\s+/g, " ").slice(0, 60) });
+    if (leaders.length >= 8) break;
+  }
+  const addr = text.match(/\b(?:No\.?\s*\d+[^.]{0,80}?|[A-Z][A-Za-z ]{3,40}(?:Road|Rd|Street|Cross|Complex|Building|Plaza)[^.]{0,60}?)(?:Mangaluru|Mangalore|Udupi|Manipal|Bengaluru|Bangalore|Mysuru|Mysore|Hubballi|Belagavi|Davanagere|Shivamogga|Puttur)[^.]{0,40}?\b\d{3}\s?\d{3}\b/);
+  return { emails: [...emails].filter((e) => !GENERIC_MAIL.test(e)).slice(0, 5), phones: [...phones].slice(0, 5), leaders, address: addr ? addr[0].replace(/\s+/g, " ").slice(0, 200) : null };
+}
+
+/** Which of this business's own pages hold contacts or team lists. */
+export const CONTACT_PATHS = ["/contact", "/contact-us", "/about", "/about-us", "/our-team", "/team", "/doctors"];
+
+/** Order and cap: strongest first (more treatments, more local words, small/mid before large). */
+export function rankBusinesses<T extends { classification: BizClass }>(rows: T[]): T[] {
+  const w = (c: BizClass) => c.treatments.length * 3 + c.places.length + Math.min(c.skin_hits, 20) + (c.size_band === "large" ? -50 : 0);
+  return [...rows].sort((a, b) => w(b.classification) - w(a.classification));
+}

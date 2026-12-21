@@ -5,16 +5,16 @@
 // Portable: the only app-specific parts are the access check (blog_agent_can) and the three tables.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
-  SIGNALS_CONFIG, SKIN_CONFIG, SOCIAL_CONFIG, buildBuzz, buildTrends, buzzTopics, platformInQuoteContext, dedupeItems, domainOf, guardrailReason, htmlToText, isSafePublicUrl, mergeAndRank, parseFeed,
+  MARKET_CONFIG, CONTACT_PATHS, SIGNALS_CONFIG, SKIN_CONFIG, SOCIAL_CONFIG, buildBuzz, buildSearchRequest, buildTrends, candidatesFrom, classifyBusiness, extractPublishedContacts, pagePlainText, parseSearchResults, rankBusinesses, robotsAllows, searchQueries, buzzTopics, platformInQuoteContext, dedupeItems, domainOf, guardrailReason, htmlToText, isSafePublicUrl, mergeAndRank, parseFeed,
   pickCandidates, quoteInText, regionConfidence, skinGuardrailReason, skinTopicsIn, withinDays,
-  type BuzzLabel, type BuzzScope, type FeedItem, type Platform, type RawSignal, type Tone, type TrendLabel,
+  type BuzzLabel, type Candidate, type SearchProvider, type BuzzScope, type FeedItem, type Platform, type RawSignal, type Tone, type TrendLabel,
 } from "../_shared/signals-core.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
   "Access-Control-Expose-Headers": "x-signals-build",
-  "x-signals-build": "signals-2026-12-19",
+  "x-signals-build": "signals-2026-12-21",
 };
 const GATEWAY_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
 const MODEL = "google/gemini-3-flash-preview";
@@ -474,6 +474,120 @@ async function runBuzzAction(db: any, userId: string, body: Row) {
   }
 }
 
+const PAUSE_MS = 700;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const MARKET_BUDGET_MS = 110_000; // edge functions stop at ~150 s: stop early and keep what we have
+
+// deno-lint-ignore no-explicit-any
+async function runMarketAction(db: any, userId: string, body: Row) {
+  const key = Deno.env.get("SEARCH_API_KEY");
+  const provider = (Deno.env.get("SEARCH_API_PROVIDER") || "tinyfish").toLowerCase() as SearchProvider;
+  if (!key) throw new HttpError(400, "SEARCH_API_KEY is not set. Add it as a secret (and SEARCH_API_PROVIDER: tinyfish, serper or brave) first.");
+  if (!["tinyfish", "serper", "brave"].includes(provider)) throw new HttpError(400, "SEARCH_API_PROVIDER must be tinyfish, serper or brave.");
+
+  const since = new Date(Date.now() - 3600_000).toISOString();
+  const { count } = await db.from("signal_runs").select("id", { count: "exact", head: true }).eq("created_by", userId).gte("created_at", since);
+  if ((count ?? 0) >= MAX_RUNS_PER_HOUR) throw new HttpError(429, "Too many searches in the last hour. Please wait a little.");
+
+  const pick = (v: unknown, all: string[]) => (Array.isArray(v) ? v.map(String).filter((x) => all.includes(x)) : []);
+  const categories = pick(body.categories, MARKET_CONFIG.categories); const cities = pick(body.cities, MARKET_CONFIG.cities);
+  const useCats = categories.length ? categories : MARKET_CONFIG.categories; const useCities = cities.length ? cities : MARKET_CONFIG.cities;
+  const maxSearches = Math.min(MARKET_CONFIG.maxSearchesPerRun, Math.max(1, Math.round(Number(body.max_searches) || 20)));
+
+  const prompt = `Skin market map: ${useCats.length} categories in ${useCities.length} cities`;
+  const { data: run, error: runErr } = await db.from("signal_runs").insert({ prompt, filters: { mode: "market_map", categories: useCats, cities: useCities, max_searches: maxSearches }, created_by: userId, status: "running" }).select("id").single();
+  if (runErr || !run) throw new HttpError(500, runErr?.message || "Could not start the search");
+
+  const started = Date.now();
+  const outOfTime = () => Date.now() - started > MARKET_BUDGET_MS;
+  try {
+    // skip queries run in the last 60 days and businesses the team removed
+    const cutoff = new Date(Date.now() - 60 * 86400_000).toISOString();
+    const { data: recent } = await db.from("signal_market_queries").select("query").gte("ran_at", cutoff);
+    const queries = searchQueries(useCats, useCities, maxSearches, new Set((recent ?? []).map((r: Row) => String(r.query).toLowerCase())));
+    const { data: existing } = await db.from("signal_market_businesses").select("domain,state");
+    const known = new Map<string, string>((existing ?? []).map((r: Row) => [String(r.domain), String(r.state)]));
+
+    const cands = new Map<string, Candidate>();
+    let searched = 0, searchFailed = 0;
+    for (const q of queries) {
+      if (outOfTime()) break;
+      try {
+        const req = buildSearchRequest(provider, q, key);
+        const resp = await fetch(req.url, req.init);
+        if (resp.ok) { for (const c of candidatesFrom(parseSearchResults(provider, await resp.json()), q)) if (!cands.has(c.domain) && known.get(c.domain) !== "removed") cands.set(c.domain, c); }
+        else if (resp.status === 401 || resp.status === 403) throw new HttpError(400, "The search API key was refused. Check SEARCH_API_KEY and SEARCH_API_PROVIDER.");
+        else searchFailed++;
+      } catch (e) { if (e instanceof HttpError) throw e; searchFailed++; }
+      await db.from("signal_market_queries").upsert({ query: q.toLowerCase(), ran_at: new Date().toISOString() });
+      searched++;
+      await sleep(PAUSE_MS);
+    }
+
+    // read each business's home page (robots.txt first), then its contact/about pages
+    const list = [...cands.values()].slice(0, MARKET_CONFIG.maxPagesPerRun);
+    let pagesRead = 0, blockedByRobots = 0, rejected = 0, unreadable = 0;
+    const kept: Array<{ cand: Candidate; classification: ReturnType<typeof classifyBusiness>; contacts: ReturnType<typeof extractPublishedContacts>; pages: string[] }> = [];
+    const rejects: Record<string, number> = {};
+    for (const cand of list) {
+      if (outOfTime()) break;
+      const robots = await fetchText(`https://${cand.domain}/robots.txt`, 100_000);
+      if (!robotsAllows(robots, "/")) { blockedByRobots++; continue; }
+      const home = await fetchText(`https://${cand.domain}/`, 500_000); pagesRead++;
+      if (!home) { unreadable++; continue; }
+      const classification = classifyBusiness(pagePlainText(home), (home.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? ""));
+      if (!classification.keep) { rejected++; rejects[classification.why_not ?? "other"] = (rejects[classification.why_not ?? "other"] ?? 0) + 1; continue; }
+      const pages = [`https://${cand.domain}/`];
+      const contacts = extractPublishedContacts(home);
+      for (const path of CONTACT_PATHS) {
+        if (outOfTime() || (contacts.emails.length && contacts.phones.length && contacts.address && contacts.leaders.length)) break;
+        if (!robotsAllows(robots, path)) continue;
+        const html = await fetchText(`https://${cand.domain}${path}`, 400_000); pagesRead++;
+        if (!html) continue;
+        pages.push(`https://${cand.domain}${path}`);
+        const more = extractPublishedContacts(html);
+        contacts.emails = [...new Set([...contacts.emails, ...more.emails])].slice(0, 5);
+        contacts.phones = [...new Set([...contacts.phones, ...more.phones])].slice(0, 5);
+        for (const l of more.leaders) if (!contacts.leaders.some((x) => x.name === l.name)) contacts.leaders.push(l);
+        contacts.address = contacts.address ?? more.address;
+        await sleep(PAUSE_MS);
+      }
+      kept.push({ cand, classification, contacts, pages });
+      await sleep(PAUSE_MS);
+    }
+
+    const ranked = rankBusinesses(kept);
+    const nowIso = new Date().toISOString();
+    let created = 0, refreshed = 0;
+    for (const k of ranked) {
+      const city = MARKET_CONFIG.cities.find((c) => k.classification.places.includes(c.toLowerCase())) ?? (k.cand.query.match(/ in (.+?) Karnataka$/)?.[1] ?? null);
+      const row = {
+        domain: k.cand.domain, name: k.cand.name, biz_type: k.classification.type, city, places: k.classification.places,
+        treatments: k.classification.treatments, size_band: k.classification.size_band, doctors: k.classification.doctors,
+        address: k.contacts.address, emails: k.contacts.emails, phones: k.contacts.phones, leaders: k.contacts.leaders,
+        source_pages: k.pages, found_by_query: k.cand.query, last_seen: nowIso, last_run_id: run.id,
+      };
+      if (known.has(k.cand.domain)) refreshed++; else created++;
+      const { error } = await db.from("signal_market_businesses").upsert(row, { onConflict: "domain" });
+      if (error) throw new HttpError(500, error.message);
+    }
+
+    const notes: string[] = ["Businesses come from their own public websites only. No social media, no patient data, and only contacts the business publishes itself. Treat each row as a lead to verify."];
+    if (!queries.length) notes.push("Every query in this selection was already run in the last 60 days. Pick other cities or categories, or wait.");
+    if (outOfTime()) notes.push("The run stopped early to stay within the time limit. Run it again to continue; finished queries are skipped.");
+    if (blockedByRobots) notes.push(`${blockedByRobots} site${blockedByRobots === 1 ? "" : "s"} skipped because robots.txt asks crawlers not to visit.`);
+    if (searchFailed) notes.push(`${searchFailed} search${searchFailed === 1 ? "" : "es"} failed.`);
+    if (!ranked.length && queries.length) notes.push("No new skin businesses matched. Many small clinics only have Instagram or Practo pages, which are not read.");
+    const stats = { searches: searched, searches_failed: searchFailed, sites_found: cands.size, pages_read: pagesRead, robots_blocked: blockedByRobots, unreadable, rejected, rejected_reasons: rejects, shown: ranked.length, created, refreshed, provider };
+    await db.from("signal_runs").update({ status: "done", plan: { mode: "market_map", queries }, stats: { ...stats, notes } }).eq("id", run.id);
+    return json({ run_id: run.id, stats, notes });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Something went wrong";
+    await db.from("signal_runs").update({ status: "failed", error: msg }).eq("id", run.id);
+    throw e;
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
@@ -492,6 +606,7 @@ Deno.serve(async (req) => {
       case "run": return await runAction(db, user.id, body);
       case "run_trends": return await runTrendsAction(db, user.id, body);
       case "run_buzz": return await runBuzzAction(db, user.id, body);
+      case "run_market_map": return await runMarketAction(db, user.id, body);
       default: return json({ error: "Unknown action" }, 400);
     }
   } catch (e) {

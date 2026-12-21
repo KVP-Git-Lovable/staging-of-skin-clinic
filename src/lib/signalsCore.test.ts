@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
+  classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -197,5 +198,62 @@ describe("social buzz via news", () => {
     expect(Object.keys(buzzTopics("weddings")).every((k) => !k.startsWith("Acne"))).toBe(true);
     expect(Object.keys(buzzTopics("skin"))).toContain("Acne & breakouts");
     expect(Object.keys(buzzTopics("both")).length).toBeGreaterThan(Object.keys(buzzTopics("skin")).length);
+  });
+});
+
+describe("skin market map", () => {
+  it("keeps a business's own domain and drops directories, social and news hosts", () => {
+    expect(homeDomainOf("https://www.dermacarecentre.in/about")).toBe("dermacarecentre.in");
+    for (const u of ["https://www.practo.com/mangalore/dermatologist", "https://www.justdial.com/x", "https://instagram.com/clinic", "https://www.thehindu.com/a", "https://kmc.edu", "https://x.com/a"]) expect(homeDomainOf(u)).toBeNull();
+  });
+  it("turns search results into one candidate per own domain", () => {
+    const c = candidatesFrom([
+      { url: "https://www.practo.com/a", title: "Practo" },
+      { url: "https://glowskin.in/", title: "Glow Skin Clinic | Mangaluru" },
+      { url: "https://glowskin.in/acne", title: "Acne" },
+    ], "skin clinic in Mangaluru Karnataka");
+    expect(c).toEqual([{ domain: "glowskin.in", name: "Glow Skin Clinic", query: "skin clinic in Mangaluru Karnataka" }]);
+  });
+  it("reads each provider's response shape", () => {
+    expect(parseSearchResults("serper", { organic: [{ link: "https://a.in", title: "A" }] })).toEqual([{ url: "https://a.in", title: "A" }]);
+    expect(parseSearchResults("brave", { web: { results: [{ url: "https://b.in", title: "B" }] } })).toHaveLength(1);
+    expect(parseSearchResults("tinyfish", { results: [{ url: "https://c.in", title: "C" }] })).toHaveLength(1);
+    expect(parseSearchResults("tinyfish", null)).toEqual([]);
+    expect(buildSearchRequest("serper", "q", "k").init.headers["X-API-KEY"]).toBe("k");
+    expect(buildSearchRequest("tinyfish", "q", "k").url).toContain("location=IN");
+  });
+  it("respects robots.txt: longest rule wins, allow wins ties", () => {
+    const txt = "User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nDisallow: /private\nAllow: /private/public\n";
+    expect(robotsAllows(txt, "/")).toBe(true);
+    expect(robotsAllows(txt, "/private/x")).toBe(false);
+    expect(robotsAllows(txt, "/private/public/a")).toBe(true);
+    expect(robotsAllows("User-agent: *\nDisallow: /", "/about")).toBe(false);
+    expect(robotsAllows(null, "/x")).toBe(true);
+  });
+  it("spreads a capped run across the list and skips recent queries", () => {
+    const all = searchQueries(MARKET_CONFIG.categories, MARKET_CONFIG.cities, 1000);
+    expect(all).toHaveLength(90);
+    const few = searchQueries(MARKET_CONFIG.categories, MARKET_CONFIG.cities, 10);
+    expect(few.length).toBeLessThanOrEqual(10);
+    expect(new Set(few.map((q) => q.split(" in ")[1])).size).toBeGreaterThan(3);
+    expect(searchQueries(["a"], ["B"], 5, new Set(["a in b karnataka"]))).toEqual([]);
+  });
+  it("classifies a Mangaluru skin clinic and rejects off-topic or large sites", () => {
+    const clinic = "Glow Skin Clinic Mangaluru. Our dermatologists Dr. Asha Rao and Dr. Vivek Shetty offer acne treatment, laser hair removal, pigmentation and PRP. Book an appointment for a consultation at our clinic in Mangalore, Karnataka.";
+    const c = classifyBusiness(clinic);
+    expect(c.keep).toBe(true);
+    expect(c.type).toBe("clinic");
+    expect(c.treatments).toEqual(expect.arrayContaining(["acne", "laser hair removal", "pigmentation", "prp"]));
+    expect(c.doctors).toBe(2);
+    expect(classifyBusiness("Best pizza in Mangalore. Order now.").why_not).toBe("not about skin");
+    expect(classifyBusiness("Skin clinic laser acne botox peel facial. Chennai only.").why_not).toBe("no Karnataka place named");
+    expect(classifyBusiness(clinic + " Listed on NSE: ABC. Annual report. 300+ clinics.").big).toBe(true);
+  });
+  it("collects only published contacts and titled doctors", () => {
+    const html = '<a href="mailto:Info@Glowskin.in">mail</a><a href="tel:+91 824 2456789">call</a><p>Dr. Asha Rao, Consultant Dermatologist</p><p>Contact: sentry@sentry.io logo@2x.png</p>';
+    const r = extractPublishedContacts(html);
+    expect(r.emails).toEqual(["info@glowskin.in"]);
+    expect(r.phones).toEqual(["+91 824 2456789"]);
+    expect(r.leaders[0]).toMatchObject({ name: "Dr. Asha Rao" });
   });
 });

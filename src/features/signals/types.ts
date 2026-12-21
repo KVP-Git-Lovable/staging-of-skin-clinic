@@ -40,3 +40,12 @@ export interface BuzzRow {
   score: number; reliability: Reliability; reliability_reason: string | null; state: SignalState; created_at: string;
 }
 export interface BuzzRunInput { prompt: string; days?: number; scope: BuzzScope }
+
+export type BizType = "clinic" | "brand" | "salon" | "other";
+export interface MarketRow {
+  id: string; domain: string; name: string; biz_type: BizType; city: string | null; places: string[]; treatments: string[];
+  size_band: "small" | "mid" | "large"; doctors: number; address: string | null; emails: string[]; phones: string[];
+  leaders: Array<{ name: string; title: string }>; source_pages: string[]; found_by_query: string | null;
+  first_seen: string; last_seen: string; last_run_id: string | null; state: "new" | "saved" | "removed";
+}
+export interface MarketRunInput { categories?: string[]; cities?: string[]; max_searches?: number }
