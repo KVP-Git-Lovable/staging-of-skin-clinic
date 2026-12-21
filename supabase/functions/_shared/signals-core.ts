@@ -201,7 +201,7 @@ export function mergeAndRank(signals: Array<RawSignal & { published: string | nu
  * kept; every trend is a topic with counts, not a person. */
 
 export type Tone = "worried" | "frustrated" | "neutral" | "positive";
-export type RegionConfidence = "mangalore" | "karnataka" | "india";
+export type RegionConfidence = "mangalore" | "udupi" | "karnataka" | "south_india" | "india";
 export type Direction = "rising" | "steady" | "falling";
 
 export const SKIN_CONFIG = {
@@ -240,8 +240,10 @@ export const SKIN_CONFIG = {
     "Laser, peels & facials": ["laser", "chemical peel", "facial", "botox", "filler", "skin treatment", "cosmetic procedure", "dermatologist", "skin clinic"],
     "Skin care & glow": ["skincare", "skin care", "skin glow", "glowing skin", "moisturiser", "moisturizer", "serum", "bridal skin", "pre-wedding"],
   } as Record<string, string[]>,
-  placeMangalore: ["mangalore", "mangaluru", "dakshina kannada", "udupi", "manipal", "karavali", "coastal karnataka", "kasaragod"],
+  placeMangalore: ["mangalore", "mangaluru", "dakshina kannada", "bantwal", "puttur", "surathkal", "karavali", "coastal karnataka", "kasaragod"],
+  placeUdupi: ["udupi", "manipal", "kundapura", "kundapur", "karkala"],
   placeKarnataka: ["karnataka", "bengaluru", "bangalore", "mysuru", "mysore", "hubballi", "hubli", "belagavi", "kannada"],
+  placeSouthIndia: ["south india", "south indian", "tamil nadu", "kerala", "andhra pradesh", "telangana", "chennai", "kochi", "cochin", "hyderabad", "coimbatore", "madurai", "thiruvananthapuram", "visakhapatnam", "vijayawada"],
   maxArticlesToRead: 24,
   maxTrends: 10,
 };
@@ -283,7 +285,9 @@ export function skinTopicsIn(text: string, topics = SKIN_CONFIG.topics): string[
 export function regionConfidence(text: string, fromLocalFeed = false): RegionConfidence {
   const hay = String(text || "").toLowerCase();
   if (fromLocalFeed || SKIN_CONFIG.placeMangalore.some((p) => hay.includes(p))) return "mangalore";
+  if (SKIN_CONFIG.placeUdupi.some((p) => hay.includes(p))) return "udupi";
   if (SKIN_CONFIG.placeKarnataka.some((p) => hay.includes(p))) return "karnataka";
+  if (SKIN_CONFIG.placeSouthIndia.some((p) => hay.includes(p))) return "south_india";
   return "india";
 }
 
@@ -329,7 +333,7 @@ export interface Trend {
   why_now: string; campaign_angle: string; score: number; reliability: Reliability; reliability_reason: string;
 }
 
-const REGION_RANK: Record<RegionConfidence, number> = { mangalore: 3, karnataka: 2, india: 1 };
+const REGION_RANK: Record<RegionConfidence, number> = { mangalore: 5, udupi: 4, karnataka: 3, south_india: 2, india: 1 };
 
 export function scoreTrend(t: Pick<Trend, "mentions" | "region" | "sources">, now = Date.now(), tiers = SIGNALS_CONFIG.publisherTiers): { score: number; reliability: Reliability; reason: string } {
   let score = 0; const why: string[] = [];
@@ -339,7 +343,7 @@ export function scoreTrend(t: Pick<Trend, "mentions" | "region" | "sources">, no
   if (t.sources.some((s) => publisherTier(s.domain, tiers) === "high")) { score += 10; why.push("major publisher"); }
   const newest = Math.max(0, ...t.sources.map((s) => (s.published ? new Date(s.published).getTime() : 0)));
   if (newest) { const age = (now - newest) / 86400_000; if (age <= 7) { score += 20; why.push("published in the last week"); } else if (age <= 30) { score += 10; why.push("published in the last month"); } }
-  if (t.region === "mangalore") { score += 15; why.push("Mangalore-specific"); } else if (t.region === "karnataka") { score += 10; why.push("Karnataka-specific"); } else { score += 3; why.push("not region-specific"); }
+  if (t.region === "mangalore") { score += 15; why.push("Mangalore-specific"); } else if (t.region === "udupi") { score += 13; why.push("Udupi-specific"); } else if (t.region === "karnataka") { score += 10; why.push("Karnataka-specific"); } else if (t.region === "south_india") { score += 6; why.push("South India"); } else { score += 3; why.push("not region-specific"); }
   score = Math.min(100, score);
   if (t.mentions < 3) score = Math.min(score, 44); // a tiny sample is never better than Low
   // blogs and unknown sites alone can never reach High: some source must be on the trusted list
@@ -667,3 +671,7 @@ export function rankBusinesses<T extends { classification: BizClass }>(rows: T[]
   const w = (c: BizClass) => c.treatments.length * 3 + c.places.length + Math.min(c.skin_hits, 20) + (c.size_band === "large" ? -50 : 0);
   return [...rows].sort((a, b) => w(b.classification) - w(a.classification));
 }
+
+/** Display order for the combined "Find Signals" view. */
+export const REGION_TIERS: RegionConfidence[] = ["mangalore", "udupi", "karnataka", "south_india", "india"];
+export const REGION_TIER_LABEL: Record<RegionConfidence, string> = { mangalore: "Mangalore", udupi: "Udupi", karnataka: "Karnataka", south_india: "South India", india: "India" };

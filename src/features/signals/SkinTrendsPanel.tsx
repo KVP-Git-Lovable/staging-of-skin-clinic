@@ -23,7 +23,7 @@ const RELIABILITY_STYLE: Record<Reliability, string> = {
   medium: "bg-amber-100 text-amber-800 border-amber-200",
   low: "bg-slate-100 text-slate-700 border-slate-200",
 };
-const REGION_LABEL = { mangalore: "Mangalore", karnataka: "Karnataka", india: "India-wide" } as const;
+const REGION_LABEL = { mangalore: "Mangalore", udupi: "Udupi", karnataka: "Karnataka", south_india: "South India", india: "India-wide" } as const;
 const TONE_STYLE: Record<Tone, string> = { worried: "bg-amber-400", frustrated: "bg-rose-400", neutral: "bg-slate-300", positive: "bg-emerald-400" };
 const DIRECTION: Record<Direction, { label: string; Icon: typeof ArrowUpRight; cls: string }> = {
   rising: { label: "Rising", Icon: ArrowUpRight, cls: "text-emerald-700" },

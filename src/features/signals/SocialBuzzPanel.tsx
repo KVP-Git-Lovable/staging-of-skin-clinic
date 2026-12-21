@@ -23,7 +23,7 @@ const RELIABILITY_STYLE: Record<Reliability, string> = {
   medium: "bg-amber-100 text-amber-800 border-amber-200",
   low: "bg-slate-100 text-slate-700 border-slate-200",
 };
-const REGION_LABEL = { mangalore: "Mangalore", karnataka: "Karnataka", india: "India-wide" } as const;
+const REGION_LABEL = { mangalore: "Mangalore", udupi: "Udupi", karnataka: "Karnataka", south_india: "South India", india: "India-wide" } as const;
 const PLATFORM_LABEL: Record<Platform, string> = { instagram: "Instagram", linkedin: "LinkedIn", facebook: "Facebook", x: "X (Twitter)", youtube: "YouTube", whatsapp: "WhatsApp", none: "No platform named" };
 
 function BuzzCard({ b, onChanged }: { b: BuzzRow; onChanged: () => void }) {

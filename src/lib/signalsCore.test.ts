@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
-  classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
+  REGION_TIERS, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -118,6 +118,13 @@ describe("skin trends", () => {
     expect(regionConfidence("Bengaluru clinics see acne rise")).toBe("karnataka");
     expect(regionConfidence("Acne rises in teens")).toBe("india");
     expect(regionConfidence("Acne rises in teens", true)).toBe("mangalore");
+  });
+
+  it("separates Udupi and South India from Mangalore, Karnataka and India", () => {
+    expect(regionConfidence("Manipal dermatologists see rise in acne")).toBe("udupi");
+    expect(regionConfidence("Skin clinics in Chennai and Kerala expand")).toBe("south_india");
+    expect(regionConfidence("Udupi and Mangaluru clinics")).toBe("mangalore");
+    expect(REGION_TIERS).toEqual(["mangalore", "udupi", "karnataka", "south_india", "india"]);
   });
 
   it("counts sentiment and calls direction only with enough data", () => {

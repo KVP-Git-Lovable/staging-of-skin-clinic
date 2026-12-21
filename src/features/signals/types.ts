@@ -25,7 +25,7 @@ export type Direction = "rising" | "steady" | "falling";
 export type Tone = "worried" | "frustrated" | "neutral" | "positive";
 export interface TrendRow {
   id: string; run_id: string; rank: number; topic: string; direction: Direction; mentions: number;
-  tone: Record<Tone, number>; region: "mangalore" | "karnataka" | "india"; local_mentions: number; mix?: { news: number; blog: number };
+  tone: Record<Tone, number>; region: RegionTier; local_mentions: number; mix?: { news: number; blog: number };
   examples: string[]; sources: SignalSource[]; why_now: string | null; campaign_angle: string | null;
   score: number; reliability: Reliability; reliability_reason: string | null; state: SignalState; created_at: string;
 }
@@ -35,7 +35,7 @@ export type Platform = "instagram" | "linkedin" | "facebook" | "x" | "youtube" |
 export type BuzzScope = "weddings" | "skin" | "both";
 export interface BuzzRow {
   id: string; run_id: string; rank: number; topic: string; platform: Platform; mentions: number; outlets: number;
-  region: "mangalore" | "karnataka" | "india"; figure_role: string | null; examples: string[]; quote_withheld: boolean;
+  region: RegionTier; figure_role: string | null; examples: string[]; quote_withheld: boolean;
   sources: SignalSource[]; why_now: string | null; campaign_angle: string | null;
   score: number; reliability: Reliability; reliability_reason: string | null; state: SignalState; created_at: string;
 }
@@ -49,3 +49,5 @@ export interface MarketRow {
   first_seen: string; last_seen: string; last_run_id: string | null; state: "new" | "saved" | "removed";
 }
 export interface MarketRunInput { categories?: string[]; cities?: string[]; max_searches?: number }
+
+export type RegionTier = "mangalore" | "udupi" | "karnataka" | "south_india" | "india";
