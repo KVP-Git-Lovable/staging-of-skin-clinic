@@ -4,7 +4,7 @@
 // decides what is true or how reliable it is. Nothing is sent, created or spent from here.
 // Portable: the only app-specific parts are the access check (blog_agent_can) and the three tables.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { APIFY_ACTORS, APIFY_ENABLED, APIFY_LIMITS, apifyFacebookInput, apifyInstagramInput, apifyOption, apifySiteInput, mapApifyPosts, mapApifySites, pickApifyBusinesses, rankApify, cleanIntent, intentRules, LEAD_STATUSES, detectPlatform, isBusinessEmail, leadRejection, retentionDate, POSTS_CONFIG, buildPostQueries, buildPostSearchRequest, parsePostHits,
+import { APIFY_ACTORS, APIFY_ENABLED, APIFY_LIMITS, APIFY_MAX_USD, apifyFacebookInput, apifyInstagramInput, apifyOption, apifySiteInput, mapApifyPosts, mapApifySites, pickApifyBusinesses, rankApify, cleanIntent, intentRules, LEAD_STATUSES, detectPlatform, isBusinessEmail, leadRejection, retentionDate, POSTS_CONFIG, buildPostQueries, buildPostSearchRequest, parsePostHits,
   MARKET_CONFIG, CONTACT_PATHS, SIGNALS_CONFIG, SKIN_CONFIG, SOCIAL_CONFIG, buildBuzz, buildSearchRequest, buildTrends, candidatesFrom, classifyBusiness, extractPublishedContacts, pagePlainText, parseSearchResults, rankBusinesses, robotsAllows, searchQueries, buzzTopics, platformInQuoteContext, dedupeItems, domainOf, guardrailReason, htmlToText, isSafePublicUrl, mergeAndRank, parseFeed,
   pickCandidates, quoteInText, regionConfidence, skinGuardrailReason, skinTopicsIn, withinDays,
   type BuzzLabel, type Candidate, type SearchProvider, type BuzzScope, type FeedItem, type Platform, type RawSignal, type Tone, type TrendLabel,
@@ -14,7 +14,7 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
   "Access-Control-Expose-Headers": "x-signals-build",
-  "x-signals-build": "signals-2026-12-28",
+  "x-signals-build": "signals-2026-12-29",
 };
 const GATEWAY_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
 const MODEL = "google/gemini-3-flash-preview";
@@ -820,12 +820,18 @@ async function apify(path: string, init: RequestInit = {}) {
   const resp = await fetch(`${APIFY_API}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(20_000) });
   if (resp.status === 401) throw new HttpError(400, "Apify refused the key. Check APIFY_TOKEN.");
   if (resp.status === 402) throw new HttpError(402, "Apify usage credit has run out.");
-  if (!resp.ok) { console.error("apify", resp.status, (await resp.text()).slice(0, 300)); throw new HttpError(502, `Apify returned an error (${resp.status}).`); }
+  if (!resp.ok) {
+    const text = (await resp.text()).slice(0, 500);
+    console.error("apify", resp.status, text);
+    let why = "";
+    try { why = String(JSON.parse(text)?.error?.message ?? "").slice(0, 200); } catch { /* not JSON */ }
+    throw new HttpError(502, `Apify returned an error (${resp.status})${why ? `: ${why}` : "."}`);
+  }
   return await resp.json();
 }
 // every run carries a spending cap and a time limit
-const apifyRun = async (actor: string, input: unknown): Promise<string> =>
-  (await apify(`/acts/${actor}/runs?maxTotalChargeUsd=${APIFY_LIMITS.maxUsdPerRun}&timeout=240`, { method: "POST", body: JSON.stringify(input) })).data.id;
+const apifyRun = async (source: keyof typeof APIFY_ACTORS, input: unknown): Promise<string> =>
+  (await apify(`/acts/${APIFY_ACTORS[source]}/runs?maxTotalChargeUsd=${APIFY_MAX_USD[source]}&timeout=240`, { method: "POST", body: JSON.stringify(input) })).data.id;
 const apifyState = async (id: string): Promise<Row> => (await apify(`/actor-runs/${id}`)).data;
 const apifyItems = async (run: Row): Promise<Row[]> => await apify(`/datasets/${run.defaultDatasetId}/items?clean=true&limit=100`);
 
@@ -842,7 +848,7 @@ async function apifyStartAction(db: any, userId: string) {
   const { data: rows } = await db.from("signal_market_businesses").select("domain,name,city,places,state").limit(300);
   const businesses = pickApifyBusinesses(((rows ?? []) as Row[]).filter((r) => r.state !== "dismissed").map((r) => ({ domain: String(r.domain), name: String(r.name), city: r.city ?? null, places: r.places ?? [] })));
   if (!businesses.length) return json({ run_id: null, note: "Run the Skin market map first: Apify reads the businesses listed there." });
-  const sitesRun = await apifyRun(APIFY_ACTORS.sites, apifySiteInput(businesses.map((b) => b.domain)));
+  const sitesRun = await apifyRun("sites", apifySiteInput(businesses.map((b) => b.domain)));
   const { data: run, error } = await db.from("signal_runs").insert({ prompt: "Apify: business websites and their public posts", filters: { mode: "apify" }, created_by: userId, status: "running", stats: { stage: "sites", sites_run: sitesRun, businesses } }).select("id").single();
   if (error) throw new HttpError(500, error.message);
   return json({ run_id: run.id });
@@ -869,13 +875,13 @@ async function apifyCheckAction(db: any, body: Row) {
     const siteItems = await apifyItems(state).catch(async (e) => { await db.from("signal_runs").update({ stats }).eq("id", run.id); throw e; });
     const sites = mapApifySites(siteItems, stats.businesses ?? []);
     const notes: string[] = state.status === "SUCCEEDED" ? [] : [`Website reading stopped early (${state.status}).`];
-    const start = async (name: string, list: string[], actor: string, input: (l: string[]) => unknown) => {
+    const start = async (name: string, list: string[], source: "facebook" | "instagram", input: (l: string[]) => unknown) => {
       if (!list.length) { notes.push(`No ${name} pages linked on these websites.`); return null; }
-      try { return await apifyRun(actor, input(list.slice(0, APIFY_LIMITS.pages))); }
+      try { return await apifyRun(source, input(list.slice(0, APIFY_LIMITS.pages))); }
       catch (e) { notes.push(`${name}: ${e instanceof Error ? e.message : "could not start"}`); return null; }
     };
-    const fb = await start("Facebook", sites.map((s) => s.facebook).filter(Boolean) as string[], APIFY_ACTORS.facebook, apifyFacebookInput);
-    const ig = await start("Instagram", sites.map((s) => s.instagram).filter(Boolean) as string[], APIFY_ACTORS.instagram, apifyInstagramInput);
+    const fb = await start("Facebook", sites.map((s) => s.facebook).filter(Boolean) as string[], "facebook", apifyFacebookInput);
+    const ig = await start("Instagram", sites.map((s) => s.instagram).filter(Boolean) as string[], "instagram", apifyInstagramInput);
     await db.from("signal_runs").update({ stats: { ...stats, stage: "posts", sites, fb_run: fb, ig_run: ig, notes } }).eq("id", run.id);
     return running();
   }

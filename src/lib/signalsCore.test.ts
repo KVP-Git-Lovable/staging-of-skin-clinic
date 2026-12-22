@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
-  REGION_TIERS, apifyOption, facebookPageUrl, instagramUsername, mapApifyPosts, mapApifySites, pickApifyBusinesses, rankApify, cleanIntent, intentRules, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
+  REGION_TIERS, APIFY_MAX_USD, apifyOption, facebookPageUrl, instagramUsername, mapApifyPosts, mapApifySites, pickApifyBusinesses, rankApify, cleanIntent, intentRules, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -355,6 +355,12 @@ describe("Apify source", () => {
   it("is on only when a key is added", () => {
     expect(apifyOption(undefined)).toEqual({ configured: false, enabled: false });
     expect(apifyOption("token")).toEqual({ configured: true, enabled: true });
+  });
+  it("sends a spending cap each scraper will accept", () => {
+    // minimums published by Apify for these three scrapers
+    expect(APIFY_MAX_USD.sites).toBeGreaterThanOrEqual(0.5);
+    expect(APIFY_MAX_USD.facebook).toBeGreaterThanOrEqual(0.0062);
+    expect(APIFY_MAX_USD.instagram).toBeGreaterThanOrEqual(0.005);
   });
   it("reads only business pages and business emails", () => {
     expect(pickApifyBusinesses(biz)[0].domain).toBe("glow.in");

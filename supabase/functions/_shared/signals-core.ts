@@ -841,7 +841,10 @@ export function apifyOption(token?: string | null): { configured: boolean; enabl
 }
 
 export const APIFY_ACTORS = { sites: "vdrmota~contact-info-scraper", facebook: "apify~facebook-posts-scraper", instagram: "apify~instagram-post-scraper" };
-export const APIFY_LIMITS = { businesses: 8, pagesPerSite: 5, pages: 5, postsPerPage: 3, days: 30, maxUsdPerRun: 0.1, top: 5, perBusiness: 2 };
+export const APIFY_LIMITS = { businesses: 8, pagesPerSite: 5, pages: 5, postsPerPage: 3, days: 30, top: 5, perBusiness: 2 };
+
+/** Spending cap sent with each run. The website scraper refuses a cap below $0.50; the page limits keep its real cost lower. */
+export const APIFY_MAX_USD: Record<keyof typeof APIFY_ACTORS, number> = { sites: 0.5, facebook: 0.1, instagram: 0.1 };
 
 export interface ApifyBusiness { domain: string; name: string; city: string | null; places: string[] }
 export interface ApifySite extends ApifyBusiness { emails: string[]; phones: string[]; facebook: string | null; instagram: string | null }
