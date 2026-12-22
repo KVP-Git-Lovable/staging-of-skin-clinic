@@ -109,3 +109,14 @@ export async function labelIntents(items: Array<{ key: string; section: string; 
   const r = (await invokeSignals("label_intent", { items })) as unknown as { intents?: Record<string, string> };
   return r.intents ?? {};
 }
+
+/** Status of optional sources. A missing key, or a function not yet redeployed, is not an error. */
+export async function getSourceOptions(): Promise<{ apify: { configured: boolean; enabled: boolean } }> {
+  const off = { apify: { configured: false, enabled: false } };
+  try {
+    const r = (await invokeSignals("source_options", {})) as unknown as { apify?: { configured: boolean; enabled: boolean } };
+    return r.apify ? { apify: r.apify } : off;
+  } catch {
+    return off;
+  }
+}

@@ -4,7 +4,7 @@
 // decides what is true or how reliable it is. Nothing is sent, created or spent from here.
 // Portable: the only app-specific parts are the access check (blog_agent_can) and the three tables.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { cleanIntent, intentRules, LEAD_STATUSES, detectPlatform, isBusinessEmail, leadRejection, retentionDate, POSTS_CONFIG, buildPostQueries, buildPostSearchRequest, parsePostHits,
+import { apifyOption, cleanIntent, intentRules, LEAD_STATUSES, detectPlatform, isBusinessEmail, leadRejection, retentionDate, POSTS_CONFIG, buildPostQueries, buildPostSearchRequest, parsePostHits,
   MARKET_CONFIG, CONTACT_PATHS, SIGNALS_CONFIG, SKIN_CONFIG, SOCIAL_CONFIG, buildBuzz, buildSearchRequest, buildTrends, candidatesFrom, classifyBusiness, extractPublishedContacts, pagePlainText, parseSearchResults, rankBusinesses, robotsAllows, searchQueries, buzzTopics, platformInQuoteContext, dedupeItems, domainOf, guardrailReason, htmlToText, isSafePublicUrl, mergeAndRank, parseFeed,
   pickCandidates, quoteInText, regionConfidence, skinGuardrailReason, skinTopicsIn, withinDays,
   type BuzzLabel, type Candidate, type SearchProvider, type BuzzScope, type FeedItem, type Platform, type RawSignal, type Tone, type TrendLabel,
@@ -14,7 +14,7 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
   "Access-Control-Expose-Headers": "x-signals-build",
-  "x-signals-build": "signals-2026-12-26",
+  "x-signals-build": "signals-2026-12-27",
 };
 const GATEWAY_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
 const MODEL = "google/gemini-3-flash-preview";
@@ -828,6 +828,8 @@ Deno.serve(async (req) => {
       case "run_trends": return await runTrendsAction(db, user.id, body);
       case "run_buzz": return await runBuzzAction(db, user.id, body);
       case "run_market_map": return await runMarketAction(db, user.id, body);
+      // Status only. Nothing is ever sent to Apify, and the token is never returned.
+      case "source_options": return json({ apify: apifyOption(Deno.env.get("APIFY_TOKEN")) });
       case "label_intent": return await labelIntentAction(body);
       case "find_leads": return await findLeadsAction(db, user.id, body);
       case "lead_state": return await leadStateAction(db, user.id, body);

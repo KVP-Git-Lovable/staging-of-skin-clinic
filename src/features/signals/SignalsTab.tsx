@@ -20,6 +20,7 @@ import MarketMapPanel from "./MarketMapPanel";
 import LeadsPanel from "./LeadsPanel";
 import FindSignalsButton from "./FindSignalsButton";
 import AllSignalsPanel from "./AllSignalsPanel";
+import SourceOptions from "./SourceOptions";
 import { loadFindState, type FindState } from "./findSignals";
 
 const EXAMPLES = [
@@ -224,6 +225,7 @@ export default function SignalsTab() {
         ))}
       </div>
       {mode === "news" ? <NewsSignals /> : mode === "skin" ? <SkinTrendsPanel /> : mode === "buzz" ? <SocialBuzzPanel /> : mode === "market" ? <MarketMapPanel /> : <LeadsPanel />}
+      <SourceOptions />
     </div>
   );
 }

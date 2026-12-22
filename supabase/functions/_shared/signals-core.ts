@@ -829,3 +829,13 @@ export function intentRules(section: string, title: string, detail = ""): string
   if (section === "skin") return "Skin concern trending";
   return "Sharing industry update";
 }
+
+/* ------------------------------ optional sources ------------------------------ */
+
+/** Apify is listed as an option only. It stays off until its terms and the platforms' rules are reviewed. */
+export const APIFY_ENABLED = false;
+
+export function apifyOption(token?: string | null): { configured: boolean; enabled: boolean } {
+  const configured = !!token?.trim();
+  return { configured, enabled: APIFY_ENABLED && configured };
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
-  REGION_TIERS, cleanIntent, intentRules, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
+  REGION_TIERS, apifyOption, cleanIntent, intentRules, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -340,5 +340,13 @@ describe("intent labels", () => {
     expect(intentRules("news", "Brand plans price hike next month", "")).toBe("Raising prices");
     expect(intentRules("skin", "Acne & breakouts", "")).toBe("Skin concern trending");
     for (const x of ["layoffs at plant", "new store opens", "launches serum", "random"]) expect(intentRules("news", x).split(" ").length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("optional Apify source", () => {
+  it("stays off with or without a key", () => {
+    expect(apifyOption(undefined)).toEqual({ configured: false, enabled: false });
+    expect(apifyOption("  ")).toEqual({ configured: false, enabled: false });
+    expect(apifyOption("token")).toEqual({ configured: true, enabled: false });
   });
 });
