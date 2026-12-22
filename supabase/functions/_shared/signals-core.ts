@@ -799,3 +799,33 @@ export const isExpired = (status: LeadStatus, retainUntil: string, now = Date.no
 export function consentRequestText(lead: { name: string; company: string; source_site: string | null }, sender: string): string {
   return `Subject: May we stay in touch? (${sender})\n\nHello ${lead.name.split(" ")[0]},\n\nWe came across your name in connection with ${lead.company}${lead.source_site ? ` on ${lead.source_site}` : ""}. We would like to send you occasional business updates relevant to your work.\n\nMay we do that? Reply YES to agree. If not, reply NO or ignore this email and we will delete your details within 90 days. You can ask us at any time to remove your details.\n\nThank you,\n${sender}`;
 }
+
+/* ------------------------------ intent (max 5 words) ------------------------------ */
+
+const PATIENT_WORD = /\b(patients?|suffer\w*|diagnos\w*|my|his|her|their skin)\b/i;
+
+/** At most 5 words, no identity, no patient wording. Returns "" when nothing usable is left. */
+export function cleanIntent(raw: string): string {
+  const t = stripIdentity(String(raw || "")).replace(/["“”'`*_]/g, "").replace(/[.:;,!?-]+$/g, "").replace(/\s+/g, " ").trim();
+  if (!t || PATIENT_WORD.test(t)) return "";
+  const words = t.split(" ").slice(0, 5);
+  return words.join(" ");
+}
+
+/** Rule-based intent used when the AI gives nothing usable. Always 5 words or fewer. */
+export function intentRules(section: string, title: string, detail = ""): string {
+  const t = `${title} ${detail}`.toLowerCase();
+  if (section === "market") {
+    const list = detail.split(":")[1]?.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 2) ?? [];
+    return cleanIntent(list.length ? `Offers ${list.join(", ")}` : "Operates in this market");
+  }
+  if (/\b(layoff|job cuts|retrench)/.test(t)) return "Cutting jobs";
+  if (/\b(hiring|recruit|appoints?|joins as|new (ceo|md|head))/.test(t)) return "Hiring or appointing staff";
+  if (/\b(price (hike|increase|rise)|raises? prices?)/.test(t)) return "Raising prices";
+  if (/\b(expan|new (store|stores|outlet|clinic|plant)|opens?\b)/.test(t)) return "Expanding presence";
+  if (/\b(launch|introduc|unveil|new (product|variant))/.test(t)) return "Launching new product";
+  if (/\b(revenue|profit|margin|results|growth)/.test(t)) return "Reporting business results";
+  if (/\b(offer|discount|book|appointment|consultation|treatment|package)/.test(t)) return "Promoting services";
+  if (section === "skin") return "Skin concern trending";
+  return "Sharing industry update";
+}

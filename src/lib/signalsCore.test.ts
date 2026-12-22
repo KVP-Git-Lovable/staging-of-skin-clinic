@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
-  REGION_TIERS, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
+  REGION_TIERS, cleanIntent, intentRules, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -324,5 +324,21 @@ describe("leads: consent first", () => {
     const txt = consentRequestText({ name: "Asha Rao", company: "Sri Ganesh Foods", source_site: "Mint" }, "KVP team");
     expect(txt).toContain("May we stay in touch");
     expect(txt).toContain("90 days");
+  });
+});
+
+describe("intent labels", () => {
+  it("caps at five words, strips identity and rejects patient wording", () => {
+    expect(cleanIntent("Hiring sales staff in Bengaluru for new stores.")).toBe("Hiring sales staff in Bengaluru");
+    expect(cleanIntent("Promoting laser offers @glowskin 9876543210")).toBe("Promoting laser offers");
+    expect(cleanIntent("Patient seeking acne cure")).toBe("");
+    expect(cleanIntent("")).toBe("");
+  });
+  it("falls back to short rule-based intents", () => {
+    expect(intentRules("market", "Vish Skin Clinic", "clinic: prp, botox, mole removal")).toBe("Offers prp, botox");
+    expect(intentRules("news", "XYZ Foods to double hiring this year", "")).toBe("Hiring or appointing staff");
+    expect(intentRules("news", "Brand plans price hike next month", "")).toBe("Raising prices");
+    expect(intentRules("skin", "Acne & breakouts", "")).toBe("Skin concern trending");
+    for (const x of ["layoffs at plant", "new store opens", "launches serum", "random"]) expect(intentRules("news", x).split(" ").length).toBeLessThanOrEqual(5);
   });
 });

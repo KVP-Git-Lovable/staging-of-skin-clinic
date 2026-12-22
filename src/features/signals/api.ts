@@ -103,3 +103,9 @@ export async function leadCandidates(): Promise<{ signal_ids: string[]; market_i
     market_ids: ((biz.data ?? []) as Array<{ id: string; leaders: unknown[] }>).filter((b) => (b.leaders ?? []).length).slice(0, 20).map((b) => b.id),
   };
 }
+
+/** Short intent per row (5 words or fewer), checked in code on the server. */
+export async function labelIntents(items: Array<{ key: string; section: string; title: string; detail: string }>): Promise<Record<string, string>> {
+  const r = (await invokeSignals("label_intent", { items })) as unknown as { intents?: Record<string, string> };
+  return r.intents ?? {};
+}
