@@ -830,12 +830,129 @@ export function intentRules(section: string, title: string, detail = ""): string
   return "Sharing industry update";
 }
 
-/* ------------------------------ optional sources ------------------------------ */
+/* ------------------------------ optional sources: Apify ------------------------------ */
 
-/** Apify is listed as an option only. It stays off until its terms and the platforms' rules are reviewed. */
-export const APIFY_ENABLED = false;
+/** Apify reads business websites and businesses' own public Facebook/Instagram posts. */
+export const APIFY_ENABLED = true;
 
 export function apifyOption(token?: string | null): { configured: boolean; enabled: boolean } {
   const configured = !!token?.trim();
   return { configured, enabled: APIFY_ENABLED && configured };
+}
+
+export const APIFY_ACTORS = { sites: "vdrmota~contact-info-scraper", facebook: "apify~facebook-posts-scraper", instagram: "apify~instagram-post-scraper" };
+export const APIFY_LIMITS = { businesses: 8, pagesPerSite: 5, pages: 5, postsPerPage: 3, days: 30, maxUsdPerRun: 0.1, top: 5, perBusiness: 2 };
+
+export interface ApifyBusiness { domain: string; name: string; city: string | null; places: string[] }
+export interface ApifySite extends ApifyBusiness { emails: string[]; phones: string[]; facebook: string | null; instagram: string | null }
+export interface ApifyPost { platform: "facebook" | "instagram"; url: string; text: string; date: string | null; likes: number; comments: number; business: string; domain: string; city: string | null }
+export interface ApifySignal { key: string; platform: "facebook" | "instagram" | "web"; business: string; detail: string; score: number; tier: RegionConfidence; link: string; domain: string; date: string | null }
+
+const businessTier = (b: { city: string | null; places?: string[] }) => regionConfidence(`${b.city ?? ""} ${(b.places ?? []).join(" ")}`);
+
+/** Nearest region first. */
+export function pickApifyBusinesses<T extends ApifyBusiness>(rows: T[], max = APIFY_LIMITS.businesses): T[] {
+  const rank = (b: T) => REGION_TIERS.indexOf(businessTier(b));
+  return rows.filter((r) => r.domain && r.name).sort((a, b) => rank(a) - rank(b)).slice(0, max);
+}
+
+export const apifySiteInput = (domains: string[]) => ({
+  startUrls: domains.map((d) => ({ url: `https://${d}/` })),
+  maxDepth: 1, maxRequestsPerStartUrl: APIFY_LIMITS.pagesPerSite, maxRequests: domains.length * APIFY_LIMITS.pagesPerSite,
+  sameDomain: true, mergeContacts: true, considerChildFrames: false, maximumLeadsEnrichmentRecords: 0, proxyConfig: { useApifyProxy: true },
+});
+export const apifyFacebookInput = (urls: string[]) => ({ startUrls: urls.map((url) => ({ url })), resultsLimit: APIFY_LIMITS.postsPerPage, onlyPostsNewerThan: `${APIFY_LIMITS.days} days`, captionText: false });
+export const apifyInstagramInput = (usernames: string[]) => ({ username: usernames, resultsLimit: APIFY_LIMITS.postsPerPage, onlyPostsNewerThan: `${APIFY_LIMITS.days} days`, skipPinnedPosts: true, dataDetailLevel: "basicData" });
+
+/** A business page link, not a share button, post, group or person listing. */
+export function facebookPageUrl(link: string): string | null {
+  try {
+    const u = new URL(link);
+    if (!/(^|\.)facebook\.com$/i.test(u.hostname)) return null;
+    const seg = u.pathname.split("/").filter(Boolean);
+    if (seg[0] === "pages" && seg.length >= 2) return `https://www.facebook.com/${seg.join("/")}`;
+    if (seg.length !== 1 || /^(sharer|sharer\.php|share|share\.php|plugins|tr|dialog|groups|people|profile\.php|watch|reel|events|hashtag|login|policy\.php|privacy)$/i.test(seg[0])) return null;
+    return `https://www.facebook.com/${seg[0]}`;
+  } catch { return null; }
+}
+export function instagramUsername(link: string): string | null {
+  try {
+    const u = new URL(link);
+    if (!/(^|\.)instagram\.com$/i.test(u.hostname)) return null;
+    const first = u.pathname.split("/").filter(Boolean)[0];
+    return !first || /^(p|reel|reels|explore|stories|accounts|share|tv)$/i.test(first) || !/^[\w.]+$/.test(first) ? null : first.toLowerCase();
+  } catch { return null; }
+}
+
+// deno-lint-ignore no-explicit-any
+export function mapApifySites(items: any[], businesses: ApifyBusiness[]): ApifySite[] {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+  return businesses.map((b) => {
+    const hit = items.filter((i) => domainOf(String(i?.originalStartUrl ?? i?.domain ?? "")) === b.domain || String(i?.domain ?? "") === b.domain);
+    const all = (k: string) => hit.flatMap((i) => list(i?.[k]));
+    return {
+      ...b,
+      emails: [...new Set(all("emails").map((e) => e.toLowerCase()).filter(isBusinessEmail))].slice(0, 2),
+      phones: [...new Set(all("phones"))].slice(0, 2),
+      facebook: all("facebooks").map(facebookPageUrl).find(Boolean) ?? null,
+      instagram: all("instagrams").map(instagramUsername).find(Boolean) ?? null,
+    };
+  });
+}
+
+const PATIENT_STORY = /\b(my (skin|acne|hair|face)|our patient|patient (story|review|testimonial|diary)|testimonial|before\s*(and|&|\/|-)\s*after|diagnosed)\b/i;
+
+/** Keeps only the post text, link, date and counts. Authors, commenters, tags and images are never read. */
+// deno-lint-ignore no-explicit-any
+export function mapApifyPosts(platform: "facebook" | "instagram", items: any[], sites: ApifySite[], now = new Date()): ApifyPost[] {
+  const out: ApifyPost[] = [];
+  for (const i of items) {
+    const from = [i?.inputUrl, i?.facebookUrl].map((v) => String(v ?? "").toLowerCase());
+    const site = platform === "facebook"
+      ? sites.find((s) => s.facebook && from.some((f) => f.replace(/\/+$/, "") === s.facebook!.toLowerCase()))
+      : sites.find((s) => s.instagram && (String(i?.ownerUsername ?? "").toLowerCase() === s.instagram || from[0].replace(/\/+$/, "").split("/").pop() === s.instagram));
+    const raw = String((platform === "facebook" ? i?.text : i?.caption) ?? "");
+    const url = String(i?.url ?? "");
+    if (!site || !raw.trim() || !/^https:\/\//.test(url) || PATIENT_STORY.test(raw)) continue;
+    const stamp = new Date(platform === "facebook" ? (i?.time ?? (i?.timestamp ? Number(i.timestamp) * 1000 : NaN)) : i?.timestamp);
+    const date = Number.isNaN(stamp.getTime()) ? null : stamp.toISOString();
+    if (date && now.getTime() - stamp.getTime() > APIFY_LIMITS.days * 86_400_000) continue;
+    const text = stripIdentity(raw.replace(/\s+/g, " ")).slice(0, 220).trim();
+    if (!text) continue;
+    const count = (v: unknown) => Math.max(0, Number(v) || 0);
+    out.push({ platform, url, text, date, likes: count(platform === "facebook" ? i?.likes : i?.likesCount), comments: count(platform === "facebook" ? i?.comments : i?.commentsCount), business: site.name, domain: site.domain, city: site.city });
+  }
+  return out;
+}
+
+const OFFER_WORD = /\b(offer|discount|book|appointment|consultation|free|package|camp|launch|introducing|new|now open|limited)\b/i;
+
+/** The best few: skin treatment words, offers, recency, engagement and region. Website contacts fill any gap. */
+export function rankApify(posts: ApifyPost[], sites: ApifySite[], now = new Date()): ApifySignal[] {
+  const regionPoints: Record<string, number> = { mangalore: 10, udupi: 8, karnataka: 4 };
+  const scored: ApifySignal[] = posts.map((p) => {
+    const t = p.text.toLowerCase();
+    const treatments = MARKET_CONFIG.treatments.filter((w) => t.includes(w)).length;
+    const age = p.date ? (now.getTime() - new Date(p.date).getTime()) / 86_400_000 : 99;
+    const tier = businessTier(p);
+    const score = 30 + Math.min(32, treatments * 8) + (OFFER_WORD.test(t) ? 12 : 0) + (age <= 7 ? 15 : age <= 14 ? 8 : 0) + Math.min(10, Math.round(Math.log2(1 + p.likes + p.comments * 2))) + (regionPoints[tier] ?? 0);
+    return { key: "", platform: p.platform, business: p.business, detail: p.text, score: Math.min(100, score), tier, link: p.url, domain: p.domain, date: p.date };
+  }).sort((a, b) => b.score - a.score);
+  const used = new Map<string, number>();
+  const top: ApifySignal[] = [];
+  const seen = new Set<string>();
+  for (const s of scored) {
+    if (top.length >= APIFY_LIMITS.top) break;
+    if (seen.has(s.link) || (used.get(s.domain) ?? 0) >= APIFY_LIMITS.perBusiness) continue;
+    seen.add(s.link); used.set(s.domain, (used.get(s.domain) ?? 0) + 1); top.push(s);
+  }
+  for (const w of sites) {
+    if (top.length >= APIFY_LIMITS.top) break;
+    const contact = [w.emails[0], w.phones[0]].filter(Boolean).join(" · ");
+    if (!contact || used.has(w.domain)) continue;
+    used.set(w.domain, 1);
+    const tier = businessTier(w);
+    top.push({ key: "", platform: "web", business: w.name, detail: `Published contact: ${contact}`, score: 30 + (regionPoints[tier] ?? 0), tier, link: `https://${w.domain}/`, domain: w.domain, date: null });
+  }
+  return top.map((s, i) => ({ ...s, key: `a${i}-${s.domain}` }));
 }

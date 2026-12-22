@@ -5,6 +5,8 @@ import type { RunInput, RunResult, SignalRow, SignalRunRow, SignalState, TrendRo
 // deno-lint-ignore no-explicit-any
 const db = supabase as any;
 
+import type { ApifySignal } from "../../../supabase/functions/_shared/signals-core";
+
 async function invokeSignals(action: string, input: object): Promise<RunResult> {
   const { data, error } = await supabase.functions.invoke("signals", { body: { action, ...input } });
   if (error) {
@@ -119,4 +121,10 @@ export async function getSourceOptions(): Promise<{ apify: { configured: boolean
   } catch {
     return off;
   }
+}
+
+export interface ApifyRunResult { status: "running" | "done" | "failed"; items: ApifySignal[]; notes?: string[]; error?: string }
+export const startApify = async () => (await invokeSignals("apify_start", {})) as unknown as { run_id: string | null; note?: string };
+export async function checkApify(runId: string): Promise<ApifyRunResult> {
+  return (await invokeSignals("apify_check", { run_id: runId })) as unknown as ApifyRunResult;
 }

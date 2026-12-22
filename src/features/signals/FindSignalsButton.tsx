@@ -17,7 +17,7 @@ export default function FindSignalsButton({ state, onChange }: { state: FindStat
           {busy ? "Finding signals…" : "Find Signals"}
         </button>
       </div>
-      <p className="text-xs text-muted-foreground">Searches all four sections together. Uses 4 of your 15 searches per hour.</p>
+      <p className="text-xs text-muted-foreground">Searches all four sections, plus Apify for the top 5. Uses up to 5 of your 15 searches per hour.</p>
     </div>
   );
 }

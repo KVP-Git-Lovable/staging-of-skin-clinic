@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { labelIntents } from "./api";
+import ApifyTop from "./ApifyTop";
 import { FIND_CONFIG, groupByTier, loadItems, type FindItem, type FindState, type Section } from "./findSignals";
 
 const RELIABILITY_STYLE = { high: "bg-emerald-100 text-emerald-800 border-emerald-200", medium: "bg-amber-100 text-amber-800 border-amber-200", low: "bg-slate-100 text-slate-700 border-slate-200" } as const;
@@ -40,6 +41,7 @@ export default function AllSignalsPanel({ state, onOpen, onHide }: { state: Find
             </span>
           ))}
         </div>
+        <ApifyTop runId={state.runs.apify} note={state.apifyNote} rowClass={ROW} />
         {!finished || items.isLoading ? <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-16 w-full" />)}</div> : groups.map((g) => (
           <section key={g.tier} className="space-y-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold"><MapPin className="h-4 w-4 text-primary" />{g.label}<span className="text-xs font-normal text-muted-foreground">{g.items.length}</span></h3>

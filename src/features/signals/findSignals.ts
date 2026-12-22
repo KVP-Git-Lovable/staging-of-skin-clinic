@@ -1,5 +1,5 @@
 import { regionConfidence, REGION_TIERS, REGION_TIER_LABEL } from "../../../supabase/functions/_shared/signals-core";
-import { getRunBuzz, getRunSignals, getRunTrends, listMarket, runMarketMap, runSignals, runSkinTrends, runSocialBuzz } from "./api";
+import { getRunBuzz, getRunSignals, getRunTrends, listMarket, runMarketMap, startApify, runSignals, runSkinTrends, runSocialBuzz } from "./api";
 import type { RegionTier } from "./types";
 
 export { REGION_TIERS, REGION_TIER_LABEL };
@@ -25,7 +25,7 @@ export interface FindItem {
 }
 export interface FindState {
   status: Record<Section, SectionStatus>; errors: Partial<Record<Section, string>>;
-  runs: { news?: string; skin?: string; buzz?: string }; at: string | null; open: boolean;
+  runs: { news?: string; skin?: string; buzz?: string; apify?: string }; at: string | null; open: boolean; apifyNote?: string;
 }
 
 const STORE = "findSignalsLastRun";
@@ -48,12 +48,16 @@ export async function runAll(onUpdate: (patch: (s: FindState) => FindState) => v
     mark(section, "running");
     try { const r = await fn(); mark(section, "done", undefined, r.run_id); } catch (e) { mark(section, "failed", e instanceof Error ? e.message : "Failed"); }
   };
-  onUpdate((s) => ({ ...s, open: true, runs: {}, at: new Date().toISOString() }));
+  onUpdate((s) => ({ ...s, open: true, runs: {}, apifyNote: undefined, at: new Date().toISOString() }));
   await Promise.all([
     go("news", () => runSignals({ prompt: FIND_CONFIG.newsPrompt, days: FIND_CONFIG.days })),
     go("skin", () => runSkinTrends({ prompt: FIND_CONFIG.trendsPrompt, days: FIND_CONFIG.days })),
     go("buzz", () => runSocialBuzz({ prompt: FIND_CONFIG.buzzPrompt, scope: FIND_CONFIG.buzzScope, days: FIND_CONFIG.days })),
     go("market", () => runMarketMap({ cities: FIND_CONFIG.marketCities, max_searches: FIND_CONFIG.marketSearches })),
+    // Apify is only started here; the panel checks on it, so it never holds up the other sections
+    startApify()
+      .then((r) => onUpdate((s) => (r.run_id ? { ...s, runs: { ...s.runs, apify: r.run_id } } : { ...s, apifyNote: r.note })))
+      .catch((e) => onUpdate((s) => ({ ...s, apifyNote: e instanceof Error ? e.message : "Apify could not start" }))),
   ]);
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeItems, guardrailReason, isSafePublicUrl, htmlToText, mergeAndRank, parseFeed, pickCandidates, publisherTier, quoteInText, withinDays,
-  REGION_TIERS, apifyOption, cleanIntent, intentRules, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
+  REGION_TIERS, apifyOption, facebookPageUrl, instagramUsername, mapApifyPosts, mapApifySites, pickApifyBusinesses, rankApify, cleanIntent, intentRules, leadRejection, isBusinessEmail, canContact, isExpired, retentionDate, consentRequestText, isPostUrl, parsePostHits, buildPostQueries, classifyBusiness, candidatesFrom, extractPublishedContacts, homeDomainOf, parseSearchResults, buildSearchRequest, robotsAllows, searchQueries, MARKET_CONFIG,
   type FeedItem, type RawSignal,
 } from "../../supabase/functions/_shared/signals-core";
 
@@ -343,10 +343,43 @@ describe("intent labels", () => {
   });
 });
 
-describe("optional Apify source", () => {
-  it("stays off with or without a key", () => {
+describe("Apify source", () => {
+  const now = new Date("2026-12-22T00:00:00Z");
+  const biz = [
+    { domain: "far.in", name: "Far Clinic", city: "Pune", places: [] },
+    { domain: "glow.in", name: "Glow Clinic", city: "Mangaluru", places: ["mangaluru"] },
+  ];
+  const sites = mapApifySites([{ originalStartUrl: "https://glow.in/", domain: "glow.in", emails: ["info@glow.in", "someone@gmail.com"], phones: ["+91 824 000000"], facebooks: ["https://www.facebook.com/sharer/sharer.php?u=x", "https://facebook.com/glowclinic"], instagrams: ["https://instagram.com/p/abc", "https://instagram.com/Glow.Clinic/"] }], biz);
+  const glow = sites[1];
+
+  it("is on only when a key is added", () => {
     expect(apifyOption(undefined)).toEqual({ configured: false, enabled: false });
-    expect(apifyOption("  ")).toEqual({ configured: false, enabled: false });
-    expect(apifyOption("token")).toEqual({ configured: true, enabled: false });
+    expect(apifyOption("token")).toEqual({ configured: true, enabled: true });
+  });
+  it("reads only business pages and business emails", () => {
+    expect(pickApifyBusinesses(biz)[0].domain).toBe("glow.in");
+    expect(glow.facebook).toBe("https://www.facebook.com/glowclinic");
+    expect(glow.instagram).toBe("glow.clinic");
+    expect(glow.emails).toEqual(["info@glow.in"]);
+    expect(facebookPageUrl("https://facebook.com/groups/123")).toBeNull();
+    expect(instagramUsername("https://instagram.com/reel/x")).toBeNull();
+  });
+  it("keeps post text only, without identity, patient stories or old posts", () => {
+    const posts = mapApifyPosts("instagram", [
+      { ownerUsername: "glow.clinic", url: "https://instagram.com/p/1", caption: "Laser and PRP offer this week, call 9876543210 @friend", timestamp: "2026-12-20T00:00:00Z", likesCount: 12, latestComments: [{ ownerUsername: "private", text: "hi" }] },
+      { ownerUsername: "glow.clinic", url: "https://instagram.com/p/2", caption: "Before and after: our patient's acne", timestamp: "2026-12-20T00:00:00Z" },
+      { ownerUsername: "glow.clinic", url: "https://instagram.com/p/3", caption: "Old news", timestamp: "2026-09-01T00:00:00Z" },
+      { ownerUsername: "stranger", url: "https://instagram.com/p/4", caption: "Unrelated" },
+    ], sites, now);
+    expect(posts).toHaveLength(1);
+    expect(posts[0].text).not.toMatch(/9876543210|@friend/);
+    expect(JSON.stringify(posts)).not.toContain("private");
+  });
+  it("returns at most five, two per business, with website contacts filling gaps", () => {
+    const mk = (n: number) => ({ platform: "facebook" as const, url: `https://facebook.com/x/${n}`, text: "New laser offer", date: now.toISOString(), likes: n, comments: 0, business: "Glow Clinic", domain: "glow.in", city: "Mangaluru" });
+    const top = rankApify([mk(1), mk(2), mk(3)], sites, now);
+    expect(top.filter((x) => x.domain === "glow.in")).toHaveLength(2);
+    expect(top.length).toBeLessThanOrEqual(5);
+    expect(rankApify([], sites, now).map((x) => x.platform)).toEqual(["web"]);
   });
 });
