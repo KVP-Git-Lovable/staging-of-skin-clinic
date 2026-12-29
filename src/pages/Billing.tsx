@@ -7,6 +7,9 @@ import { useUrlPanel } from "@/hooks/useUrlPanel";
 import { viewDatePreset } from "@/lib/viewDatePreset";
 import { dateRangeFor } from "@/lib/listViews/engine";
 import { seedInvoiceLines } from "@/lib/invoiceEditSeed";
+import {
+  buildCouponLines, couponLinesPayload, discountsByKey, quoteSignature, sameAmount, seedDiscountsFromLines, sumDiscounts, type AppliedCoupon,
+} from "@/lib/couponBilling";
 import type { Json } from "@/integrations/supabase/types";
 import { stockDelta } from "@/lib/pharmaStockDelta";
 import { readBillingPrefill } from "@/lib/billingPrefill";
@@ -222,6 +225,7 @@ const invoicePrintableHtml = (inv: any): string => {
   </table>
   <div class="summary">
     <table class="summary-table">
+      ${Number(inv.discount_amount) > 0 ? `<tr><td>Coupon ${inv.coupon_code || ""} discount</td><td class="amount-col">−₹${Number(inv.discount_amount).toLocaleString("en-IN")}</td></tr>` : ""}
       <tr><td>Total Amount</td><td class="amount-col">₹${Number(inv.total_amount).toLocaleString("en-IN")}</td></tr>
       <tr><td>Paid Amount</td><td class="amount-col">₹${Number(inv.paid_amount).toLocaleString("en-IN")}</td></tr>
       <tr><td>Payment Mode</td><td class="amount-col">${
@@ -561,6 +565,13 @@ const Billing = () => {
   }, [splits.length, splitTotalAmount]);
   // Tax is now resolved per-line from Tax Master mappings (no manual selector)
   const [pharmaItems, setPharmaItems] = useState<PharmaLineItem[]>([]);
+  // Coupon on a NEW bill: what the database said the code is worth. On an EDITED bill the discounts the invoice
+  // was saved with are shown instead (storedDiscounts) and cannot be changed here.
+  const [couponInput, setCouponInput] = useState("");
+  const [coupon, setCoupon] = useState<AppliedCoupon | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [storedDiscounts, setStoredDiscounts] = useState<Record<string, number>>({});
 
   const [stages, setStages] = useState<StageRow[]>([{ label: "Stage 1", amount: 0, paid: 0 }]);
   const [recurringCount, setRecurringCount] = useState(0);
@@ -990,6 +1001,7 @@ const Billing = () => {
     setNotes("");
     // tax is per-line, nothing to reset
     setPharmaItems([]);
+    setCoupon(null); setCouponError(null); setCouponInput(""); setStoredDiscounts({});
     setStages([{ label: "Stage 1", amount: 0, paid: 0 }]);
     setRecurringCount(1);
     setRecurringAmount(0);
@@ -1290,24 +1302,38 @@ const Billing = () => {
     return { rate, cgst: half, sgst: half, igst: 0, taxAmount: half * 2 };
   };
 
+  // The lines a coupon is judged on, and what it took off each one (see couponBilling.ts).
+  const couponLines = useMemo(() => buildCouponLines(serviceInputs, pharmaItems, OTHERS_VALUE), [serviceInputs, pharmaItems]);
+  const couponDiscounts = useMemo(
+    () => (isEditing ? storedDiscounts : coupon ? discountsByKey(couponLines, coupon.line_discounts) : {}),
+    [isEditing, storedDiscounts, coupon, couponLines],
+  );
+  const couponDiscountTotal = sumDiscounts(couponDiscounts);
+
   // Unified per-line rows used by the invoice summary (tax by line item).
   const lineTaxRows = useMemo(() => {
-    const rows: { key: string; kind: "Service" | "Product"; name: string; hsn: string; qty: number; amount: number; rate: number; cgst: number; sgst: number; igst: number; tax: number }[] = [];
+    const rows: { key: string; kind: "Service" | "Product"; name: string; hsn: string; qty: number; amount: number; discount: number; rate: number; cgst: number; sgst: number; igst: number; tax: number }[] = [];
     serviceInputs.forEach((s: any, i) => {
-      const amount = Number(s.price) || 0;
-      if (!String(s.name || "").trim() || !amount) return;
+      const gross = Number(s.price) || 0;
+      if (!String(s.name || "").trim() || !gross) return;
+      // A coupon comes off the price before GST, so GST is charged on what is left. `amount` is that
+      // after-coupon figure; `discount` is what the coupon took off this line.
+      const discount = couponDiscounts[`s-${i}`] || 0;
+      const amount = gross - discount;
       const t = getServiceLineTax(s.name, amount, s.hsn);
-      rows.push({ key: `s-${i}`, kind: "Service", name: s.name, hsn: s.hsn || "", qty: 1, amount, rate: t.rate, cgst: t.cgst, sgst: t.sgst, igst: t.igst, tax: t.taxAmount });
+      rows.push({ key: `s-${i}`, kind: "Service", name: s.name, hsn: s.hsn || "", qty: 1, amount, discount, rate: t.rate, cgst: t.cgst, sgst: t.sgst, igst: t.igst, tax: t.taxAmount });
     });
     pharmaItems.forEach((p, i) => {
-      const amount = p.quantity * p.unit_price;
-      if (!p.product_id || !amount) return;
+      const gross = p.quantity * p.unit_price;
+      if (!p.product_id || !gross) return;
+      const discount = couponDiscounts[`p-${i}`] || 0;
+      const amount = gross - discount;
       const t = getProductLineTax(p.product_id, amount, p.inventory_id);
-      rows.push({ key: `p-${i}`, kind: "Product", name: p.product_name, hsn: getProductHsn(p.product_id, p.inventory_id), qty: p.quantity, amount, rate: t.rate, cgst: t.cgst, sgst: t.sgst, igst: t.igst, tax: t.taxAmount });
+      rows.push({ key: `p-${i}`, kind: "Product", name: p.product_name, hsn: getProductHsn(p.product_id, p.inventory_id), qty: p.quantity, amount, discount, rate: t.rate, cgst: t.cgst, sgst: t.sgst, igst: t.igst, tax: t.taxAmount });
     });
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serviceInputs, pharmaItems, serviceMaster, pharmaProducts, pharmaInventory, hsnTaxes, taxProductLinks, taxServiceLinks, taxes]);
+  }, [serviceInputs, pharmaItems, couponDiscounts, serviceMaster, pharmaProducts, pharmaInventory, hsnTaxes, taxProductLinks, taxServiceLinks, taxes]);
 
   const pharmaSubtotal = pharmaItems.reduce((s, i) => s + i.quantity * i.unit_price, 0);
   /**
@@ -1321,16 +1347,20 @@ const Billing = () => {
   const lineItemsSnapshotFor = (
     services: typeof serviceInputs,
     products: PharmaLineItem[],
+    discounts: Record<string, number> = couponDiscounts,
     // Json, not a looser shape: this goes straight into the jsonb column, and
     // the compiler should say so if a line ever stops being storable.
   ): Json[] => [
         ...services
-          .filter((s) => s.name.trim())
-          .map((s) => ({
+          .map((s, i) => ({ s, i }))
+          .filter(({ s }) => s.name.trim())
+          .map(({ s, i }) => ({
             kind: "service",
             name: s.name,
             qty: 1,
             price: Number(s.price) || 0,
+            // What a coupon took off this line (the price above is before it). Left out when there is none.
+            ...(discounts[`s-${i}`] > 0 ? { discount: discounts[`s-${i}`] } : {}),
             hsn: s.hsn || "",
             gst: Number(s.gst) || 0,
             service_id: s.service_id && s.service_id !== OTHERS_VALUE ? s.service_id : null,
@@ -1343,12 +1373,14 @@ const Billing = () => {
               : { material_percent: Number(s.material_percent) || 0 }),
           })),
         ...products
-          .filter((i) => i.product_name)
-          .map((i) => ({
+          .map((i, pi) => ({ i, pi }))
+          .filter(({ i }) => i.product_name)
+          .map(({ i, pi }) => ({
             kind: "product",
             name: i.product_name,
             qty: i.quantity,
             price: Number(i.unit_price) || 0,
+            ...(discounts[`p-${pi}`] > 0 ? { discount: discounts[`p-${pi}`] } : {}),
             hsn: i.product_id === OTHERS_VALUE ? "" : getProductHsn(i.product_id, i.inventory_id),
             gst: i.product_id === OTHERS_VALUE ? 0 : getProductLineTax(i.product_id, 100, i.inventory_id).rate,
             product_id: i.product_id && i.product_id !== OTHERS_VALUE ? i.product_id : null,
@@ -1587,12 +1619,54 @@ const Billing = () => {
 
   const removePharmaItem = (idx: number) => setPharmaItems(pharmaItems.filter((_, i) => i !== idx));
 
+  // ── Coupon ────────────────────────────────────────────────────────────────────────────────────
+  // Only for a one-time bill on a new invoice. The database says what the code is worth; the bill just shows it.
+  const clearCoupon = () => { setCoupon(null); setCouponError(null); setCouponInput(""); };
+  const quoteCoupon = async (code: string) => {
+    const { data, error } = await (supabase as any).rpc("coupon_quote", {
+      p_code: code, p_patient_id: patientId || null, p_lines: couponLinesPayload(couponLines), p_payment_type: paymentType,
+    });
+    if (error) return { ok: false as const, message: error.message };
+    if (!data?.ok) return { ok: false as const, message: String(data?.message ?? "This coupon cannot be used.") };
+    return { ok: true as const, applied: data as AppliedCoupon };
+  };
+  const applyCoupon = async () => {
+    const code = couponInput.trim();
+    if (!code) return;
+    setCouponBusy(true);
+    setCouponError(null);
+    const r = await quoteCoupon(code);
+    setCouponBusy(false);
+    if (!r.ok) { setCoupon(null); setCouponError(r.message); return; }
+    setCoupon(r.applied);
+    setCouponInput(r.applied.code);
+    toast.success(`${r.applied.code} applied: ${money(r.applied.discount_amount)} off`);
+  };
+  // The code was valid for THIS bill. If the lines, patient or payment type change, ask again, so the discount on
+  // screen is always what the database would give for what is on screen.
+  const couponSignature = quoteSignature(coupon?.code ?? "", patientId, paymentType, couponLines);
+  const couponCodeApplied = coupon?.code ?? "";
+  useEffect(() => {
+    if (!couponCodeApplied || isEditing) return;
+    if (paymentType !== "One-time") { setCoupon(null); setCouponError("Coupons are for one-time payments, so the coupon was removed."); return; }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      const r = await quoteCoupon(couponCodeApplied);
+      if (cancelled) return;
+      if (!r.ok) { setCoupon(null); setCouponError(`${couponCodeApplied} was removed: ${r.message}`); return; }
+      setCoupon((cur) => (cur && cur.code === r.applied.code ? r.applied : cur));
+    }, 400);
+    return () => { cancelled = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [couponSignature]);
+
   const createInvoice = useMutation({
     mutationFn: async () => {
       const services = serviceInputs.filter((s) => s.name.trim()).map((s) => s.name);
       const pharmaServiceNames = pharmaItems.filter(i => i.product_name).map(i => `${i.product_name} x${i.quantity}`);
       const allServices = [...services, ...pharmaServiceNames];
       if (allServices.length === 0) throw new Error("Add at least one service or product");
+      if (coupon && paymentType !== "One-time") throw new Error("Coupons are for one-time payments. Remove the coupon or choose One-time.");
 
       const lineItemsSnapshot = lineItemsSnapshotFor(serviceInputs, pharmaItems);
 
@@ -1618,17 +1692,17 @@ const Billing = () => {
       const invoiceNumbers = await allocateInvoiceNumbers(rowCount);
       const createdAt = invoiceDate ? invoiceDate.toISOString() : new Date().toISOString();
       // Per-line tax aggregation: sum cgst/sgst/igst from each service & pharma line by its own mapped rate
-      const aggregateLineTax = (svcAmounts: { name: string; price: number }[], pharma: PharmaLineItem[], scale: number) => {
+      const aggregateLineTax = (svcAmounts: { name: string; price: number }[], pharma: PharmaLineItem[], scale: number, discounts: Record<string, number> = {}) => {
         let cgstAmount = 0, sgstAmount = 0, igstAmount = 0;
-        svcAmounts.forEach((s) => {
+        svcAmounts.forEach((s, si) => {
           if (!s.name.trim() || !s.price) return;
-          const t = getServiceLineTax(s.name, s.price * scale, (s as any).hsn);
+          const t = getServiceLineTax(s.name, s.price * scale - (discounts[`s-${si}`] || 0), (s as any).hsn);
           cgstAmount += t.cgst; sgstAmount += t.sgst; igstAmount += t.igst;
         });
-        pharma.forEach((p) => {
+        pharma.forEach((p, pi) => {
           const amt = p.quantity * p.unit_price;
           if (!p.product_id || !amt) return;
-          const t = getProductLineTax(p.product_id, amt * scale, p.inventory_id);
+          const t = getProductLineTax(p.product_id, amt * scale - (discounts[`p-${pi}`] || 0), p.inventory_id);
           cgstAmount += t.cgst; sgstAmount += t.sgst; igstAmount += t.igst;
         });
         return { cgst_amount: cgstAmount, sgst_amount: sgstAmount, igst_amount: igstAmount, tax_amount: cgstAmount + sgstAmount + igstAmount };
@@ -1814,8 +1888,10 @@ const Billing = () => {
         };
       } else {
         const combinedSubtotal = servicesSubtotal + pharmaSubtotal;
-        const t = splitTax(combinedSubtotal);
-        const grandTotal = combinedSubtotal + t.tax_amount;
+        // With a coupon the discount comes off first and GST is charged on what is left, line by line.
+        const discountTotal = coupon ? couponDiscountTotal : 0;
+        const t = coupon ? aggregateLineTax(serviceInputs, pharmaItems, 1, couponDiscounts) : splitTax(combinedSubtotal);
+        const grandTotal = combinedSubtotal - discountTotal + t.tax_amount;
         let status = "Pending";
         if (paidAmount >= grandTotal && grandTotal > 0) status = "Paid";
         else if (paidAmount > 0) status = "Partial";
@@ -1825,7 +1901,25 @@ const Billing = () => {
         if (problem) throw new Error(problem);
         const effectivePaymentMode = paymentModeForSplits(splits, paymentMode);
 
+        // Use of the coupon is recorded first, under a lock, with the id this invoice is about to get. If another
+        // bill took the last use a moment ago, this stops here and nothing is saved.
+        const newInvoiceId = crypto.randomUUID();
+        const releaseCoupon = async () => { await (supabase as any).rpc("coupon_release", { p_invoice_id: newInvoiceId, p_reason: "invoice not saved" }); };
+        if (coupon) {
+          const { data: red, error: redErr } = await (supabase as any).rpc("coupon_redeem", {
+            p_coupon_id: coupon.coupon_id, p_patient_id: patientId || null, p_lines: couponLinesPayload(couponLines),
+            p_payment_type: "One-time", p_invoice_id: newInvoiceId, p_group_id: null,
+          });
+          if (redErr) throw new Error(redErr.message);
+          if (!red?.ok) throw new Error(String(red?.message ?? "The coupon could not be used."));
+          if (!sameAmount(Number(red.discount_amount), couponDiscountTotal)) {
+            await releaseCoupon();
+            throw new Error("The coupon's value changed while you were billing. Apply it again.");
+          }
+        }
+
         const { data: insertedInv, error } = await supabase.from("invoices").insert({
+          ...(coupon ? { id: newInvoiceId, coupon_id: coupon.coupon_id, coupon_code: coupon.code, discount_amount: discountTotal } : {}),
           invoice_number: invoiceNumbers[0],
           created_at: createdAt,
           patient_id: patientId || null,
@@ -1846,7 +1940,10 @@ const Billing = () => {
           tax_rate: null,
           ...t,
         } as any).select("id").single();
-        if (error) throw error;
+        if (error) {
+          if (coupon) await releaseCoupon();
+          throw error;
+        }
         var summary: any = {
           invoiceNumber: invoiceNumbers[0],
           totalAmount: grandTotal,
@@ -2275,6 +2372,11 @@ const Billing = () => {
       // Untouched lines are left completely alone. Recomputing on every save
       // would rewrite 46,936 imported invoices the first time anyone opened
       // one, and those already match Salesforce to the rupee.
+      // A bill that used a coupon keeps the discount it was given. Changing what it charges would leave that
+      // discount meaning something else, so the lines are fixed: cancel it and raise a new bill instead.
+      if (changed.money && Number((viewInvoice as any).discount_amount) > 0) {
+        throw new Error("This invoice used a coupon, so its prices and items cannot be changed. Cancel it and create a new invoice instead.");
+      }
       const newTotal = changed.money ? linesGrandTotal : Number(viewInvoice.total_amount);
       let status = "Pending";
       if (newPaid >= newTotal && newTotal > 0) status = "Paid";
@@ -2559,6 +2661,8 @@ const Billing = () => {
     // because `splits` is shared with the create form - the rows left over from
     // the last bill someone raised would otherwise turn up on this one.
     setSplits(splitsFromInvoice(inv?.payment_splits));
+    const seededDiscounts = seedDiscountsFromLines(inv?.line_items);
+    setStoredDiscounts(seededDiscounts);
     setServiceInputs(seeded.services.length ? seeded.services : [{ name: "", price: 0, hsn: "", gst: 0 }]);
     setPharmaItems(
       seeded.products.map((p) => ({
@@ -2576,7 +2680,7 @@ const Billing = () => {
       // linesChanged true on every edit of an existing bill - which then
       // rewrote the total, tax and pharmacy stock from a recompute nobody
       // asked for.
-      lineItems: JSON.stringify(lineItemsSnapshotFor(seeded.services, seeded.products)),
+      lineItems: JSON.stringify(lineItemsSnapshotFor(seeded.services, seeded.products, seededDiscounts)),
       products: seeded.products.map((p) => ({ inventory_id: p.inventory_id, quantity: p.quantity, uom_factor: p.uom_factor })),
     };
     setIsEditing(true);
@@ -2897,7 +3001,7 @@ const Billing = () => {
                     <span className="text-sm font-semibold">
                       {money(servicesSubtotal)}
                       <span className="ml-2 text-[11px] font-normal text-muted-foreground">
-                        incl. tax {money(servicesSubtotal + lineTaxRows.filter((r) => r.kind === "Service").reduce((s, r) => s + r.tax, 0))}
+                        incl. tax {money(lineTaxRows.filter((r) => r.kind === "Service").reduce((s, r) => s + r.amount + r.tax, 0))}
                       </span>
                     </span>
                   </div>
@@ -3202,6 +3306,40 @@ const Billing = () => {
 
               {serviceAndProductSections}
 
+              {/* Coupon: the database says what the code is worth; the bill shows it before GST. */}
+              <div className="rounded-xl border bg-muted/20 p-4 space-y-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">Coupon</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    {paymentType === "One-time" ? "Enter a code to take its discount off the bill." : "Coupons are for one-time payments. Choose One-time to use one."}
+                  </p>
+                </div>
+                {coupon ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm">
+                    <div className="min-w-0">
+                      <p className="font-mono font-semibold">{coupon.code} <span className="font-sans font-normal text-muted-foreground">· {coupon.name}</span></p>
+                      <p className="text-success">Discount {money(coupon.discount_amount)} on {money(coupon.eligible_subtotal)} of the bill, before GST</p>
+                    </div>
+                    <Button type="button" variant="ghost" size="sm" onClick={clearCoupon}>Remove</Button>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <Input
+                      className="font-mono uppercase"
+                      placeholder="Coupon code"
+                      value={couponInput}
+                      disabled={paymentType !== "One-time"}
+                      onChange={(e) => { setCouponInput(e.target.value.toUpperCase()); setCouponError(null); }}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void applyCoupon(); } }}
+                    />
+                    <Button type="button" variant="outline" disabled={couponBusy || !couponInput.trim() || paymentType !== "One-time"} onClick={() => void applyCoupon()}>
+                      {couponBusy ? "Checking…" : "Apply"}
+                    </Button>
+                  </div>
+                )}
+                {couponError && <p className="text-xs text-destructive">{couponError}</p>}
+              </div>
+
               {/* Commercial */}
               <div className="rounded-xl border bg-muted/20 p-4 space-y-4">
                 <div>
@@ -3248,7 +3386,7 @@ const Billing = () => {
                     </div>
                   </div>
                   {((servicesSubtotal + pharmaSubtotal) > 0) && (() => {
-                    const subtotal = servicesSubtotal + pharmaSubtotal;
+                    const subtotal = servicesSubtotal + pharmaSubtotal - couponDiscountTotal;
                     // Sum per-line tax across services and pharma
                     const totalCgst = lineTaxRows.reduce((s, r) => s + r.cgst, 0);
                     const totalSgst = lineTaxRows.reduce((s, r) => s + r.sgst, 0);
@@ -3263,11 +3401,15 @@ const Billing = () => {
                                 <span className="min-w-0 truncate">
                                   {r.name}
                                   <span className="text-muted-foreground"> · {r.rate > 0 ? `GST ${rateLabel(r.rate)}%` : "No tax"}</span>
+                                  {r.discount > 0 && <span className="text-success"> · coupon −{money(r.discount)}</span>}
                                 </span>
                                 <span className="tabular-nums whitespace-nowrap">{money(r.amount)} + {money(r.tax)} = <strong>{money(r.amount + r.tax)}</strong></span>
                               </div>
                             ))}
                           </div>
+                        )}
+                        {couponDiscountTotal > 0 && (
+                          <div className="flex justify-between text-success"><span>Coupon {coupon?.code ?? ""}</span><span>−{money(couponDiscountTotal)}</span></div>
                         )}
                         <div className="flex justify-between font-semibold text-primary text-base"><span>Grand Total</span><span>{money(subtotal + totalTax)}</span></div>
                       </div>
@@ -3506,6 +3648,7 @@ const Billing = () => {
                           <span className="block text-[10px] text-muted-foreground">
                             {r.kind}{r.qty > 1 ? ` · x${r.qty}` : ""}{r.hsn ? ` · HSN ${r.hsn}` : ""} · {r.rate > 0 ? `GST ${rateLabel(r.rate)}%` : "No tax"}
                           </span>
+                          {r.discount > 0 && <span className="block text-[10px] text-success">Coupon −{money(r.discount)} (before GST)</span>}
                         </span>
                         <span className="text-right tabular-nums">{money(r.amount)}</span>
                         <span className="text-right tabular-nums">{money(r.tax)}</span>
@@ -3514,9 +3657,9 @@ const Billing = () => {
                     ))}
                     <div className="grid grid-cols-[1fr_46px_58px_62px] gap-1 px-2 py-1.5 text-[11px] border-t bg-muted/40 font-semibold">
                       <span>Total</span>
-                      <span className="text-right tabular-nums">{money(servicesSubtotal + pharmaSubtotal)}</span>
+                      <span className="text-right tabular-nums">{money(servicesSubtotal + pharmaSubtotal - couponDiscountTotal)}</span>
                       <span className="text-right tabular-nums">{money(lineTaxRows.reduce((s, r) => s + r.tax, 0))}</span>
-                      <span className="text-right tabular-nums">{money(servicesSubtotal + pharmaSubtotal + lineTaxRows.reduce((s, r) => s + r.tax, 0))}</span>
+                      <span className="text-right tabular-nums">{money(servicesSubtotal + pharmaSubtotal - couponDiscountTotal + lineTaxRows.reduce((s, r) => s + r.tax, 0))}</span>
                     </div>
                   </div>
                 )}
@@ -3560,7 +3703,7 @@ const Billing = () => {
                     );
                   }
                   // One-time
-                  const subtotal = servicesSubtotal + pharmaSubtotal;
+                  const subtotal = servicesSubtotal + pharmaSubtotal - couponDiscountTotal;
                   const totalCgst = lineTaxRows.reduce((s, r) => s + r.cgst, 0);
                   const totalSgst = lineTaxRows.reduce((s, r) => s + r.sgst, 0);
                   const totalIgst = lineTaxRows.reduce((s, r) => s + r.igst, 0);
@@ -3569,6 +3712,9 @@ const Billing = () => {
                   const balance = grand - (Number(paidAmount) || 0);
                   return (
                     <div className="space-y-1">
+                      {couponDiscountTotal > 0 && (
+                        <div className="flex justify-between text-success"><span>Coupon {coupon?.code ?? ""}</span><span>−{money(couponDiscountTotal)}</span></div>
+                      )}
                       <div className="flex justify-between font-semibold text-primary text-base"><span>Grand Total</span><span>{money(grand)}</span></div>
                       <div className="pt-2 mt-2 border-t space-y-2">
                         <div>
@@ -4046,7 +4192,10 @@ const Billing = () => {
                       <tbody>
                         {rows.map((r, i) => (
                           <tr key={i} className="border-t">
-                            <td className="px-3 py-2">{r.name}</td>
+                            <td className="px-3 py-2">
+                              {r.name}
+                              {r.discount > 0 && <span className="block text-[10px] text-success">Coupon −{formatMoneyPrecise(r.discount)} (before GST)</span>}
+                            </td>
                             <td className="px-3 py-2 text-muted-foreground text-xs">{r.hsn || "—"}</td>
                             <td className="px-3 py-2 text-right">{r.qty}</td>
                             <td className="px-3 py-2 text-right">{formatMoneyPrecise(r.price)}</td>
@@ -4271,6 +4420,12 @@ const Billing = () => {
           {viewInvoice && (
             <aside className="flex flex-col border-t lg:border-t-0 lg:border-l bg-muted/20 lg:max-h-[calc(100vh-5rem)]">
               <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 text-sm">
+                {Number((viewInvoice as any).discount_amount) > 0 && (
+                  <div className="flex justify-between text-success">
+                    <span>Coupon {(viewInvoice as any).coupon_code ?? ""}</span>
+                    <span>−{formatMoneyExact(Number((viewInvoice as any).discount_amount))}</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-semibold text-primary text-base">
                   <span>Grand Total</span>
                   <span>{formatMoneyExact(Number(isEditing ? editData.total_amount : viewInvoice.total_amount))}</span>

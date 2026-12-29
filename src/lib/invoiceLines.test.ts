@@ -79,3 +79,27 @@ describe("invoiceLineRows", () => {
     expect(rows[0].tax).toBeGreaterThan(0);
   });
 });
+
+describe("a line that used a coupon", () => {
+  const withCoupon = {
+    line_items: [
+      { name: "HYDRAFACIAL", qty: 1, price: 3500, gst: 18, discount: 350 },
+      { name: "BOTOX", qty: 1, price: 2400, gst: 0 },
+    ],
+    total_amount: 3500 - 350 + 567,
+  };
+  it("charges GST on the price after the coupon, and shows the coupon on its line", () => {
+    const [hydra, botox] = invoiceLineRows(withCoupon);
+    expect(hydra.amount).toBe(3500);
+    expect(hydra.discount).toBe(350);
+    expect(hydra.tax).toBeCloseTo(567, 2); // 18% of 3150
+    expect(hydra.total).toBeCloseTo(3150 + 567, 2);
+    expect(botox.discount).toBe(0);
+    expect(botox.total).toBe(2400);
+  });
+  it("leaves lines with no coupon exactly as before", () => {
+    const [r] = invoiceLineRows({ line_items: [{ name: "BOTOX", qty: 1, price: 2400, gst: 5 }], total_amount: 2520 });
+    expect(r.discount).toBe(0);
+    expect(r.total).toBe(2520);
+  });
+});

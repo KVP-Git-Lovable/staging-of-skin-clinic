@@ -26,6 +26,8 @@ export const hsnRateCache: Record<string, number> = {};
 /** Normalised line-item rows (rate, tax, total) shared by the invoice view and the PDF. */
 export interface InvoiceLineRow {
   name: string; hsn: string; qty: number; price: number; amount: number; gst: number; tax: number; total: number;
+  /** What a coupon took off this line (amount is the price before it); 0 when none. GST is charged on amount minus this. */
+  discount: number;
 }
 export const invoiceLineRows = (inv: any): InvoiceLineRow[] => {
   const invoiceTax = Number(inv?.cgst_amount || 0) + Number(inv?.sgst_amount || 0) + Number(inv?.igst_amount || 0)
@@ -66,7 +68,8 @@ export const invoiceLineRows = (inv: any): InvoiceLineRow[] => {
     // too, not just when synthesizing fallback rows from scratch.
     const rawName = it.name || "";
     const name = rawName && rawName !== "Service" ? rawName : cleanApptService(inv?.appointments?.service) || "Service";
-    return { name, hsn, qty, price, amount, gst, tax: (amount * gst) / 100, total: 0 };
+    const discount = Math.min(Math.max(Number(it.discount) || 0, 0), amount);
+    return { name, hsn, qty, price, amount, gst, discount, tax: ((amount - discount) * gst) / 100, total: 0 };
   });
 
   const taxSum = rows.reduce((s, r) => s + r.tax, 0);
@@ -84,6 +87,6 @@ export const invoiceLineRows = (inv: any): InvoiceLineRow[] => {
       rows.forEach((r) => { r.tax = (r.amount / amountSum) * invoiceTax; });
     }
   }
-  rows.forEach((r) => { r.total = r.amount + r.tax; });
+  rows.forEach((r) => { r.total = r.amount - r.discount + r.tax; });
   return rows;
 };

@@ -22,8 +22,8 @@ const coupons = [
 const redemptions = [{ coupon_id: "c1", discount_amount: 350, released_at: null }];
 const services = [{ id: "s1", name: "HYDRAFACIAL", category: "General", price: 3500 }];
 
-const update = vi.fn(() => ({ eq: vi.fn(() => Promise.resolve({ error: null })) }));
-const insert = vi.fn(() => Promise.resolve({ error: null }));
+const update = vi.fn((patch: unknown) => { void patch; return { eq: vi.fn(() => Promise.resolve({ error: null })) }; });
+const insert = vi.fn((row: unknown) => { void row; return Promise.resolve({ error: null }); });
 const table = (rows: unknown[]) => ({
   select: () => ({ order: () => Promise.resolve({ data: rows, error: null }), then: (r: (v: unknown) => unknown) => Promise.resolve({ data: rows, error: null }).then(r) }),
   update, insert, delete: vi.fn(),
