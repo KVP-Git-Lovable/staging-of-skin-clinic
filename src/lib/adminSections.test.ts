@@ -48,6 +48,7 @@ describe("nothing was lost when the sidebar group collapsed", () => {
       "/admin/history-tracking",
       "/admin/knowledge-categories",
       "/admin/currency",
+      "/admin/coupons",
       "/admin/portal-modules",
       "/admin/feedback",
       "/admin/attendance",

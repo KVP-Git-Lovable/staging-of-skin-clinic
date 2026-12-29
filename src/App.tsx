@@ -114,6 +114,7 @@ const Attendance = lazyWithReload(() => import("./pages/Attendance"));
 const AttendanceAdmin = lazyWithReload(() => import("./pages/admin/AttendanceAdmin"));
 const VisitsNeedingReview = lazyWithReload(() => import("./pages/admin/VisitsNeedingReview"));
 const CurrencyBilling = lazyWithReload(() => import("./pages/admin/CurrencyBilling"));
+const Coupons = lazyWithReload(() => import("./pages/admin/Coupons"));
 const PortalModules = lazyWithReload(() => import("./pages/admin/PortalModules"));
 const FeedbackSettings = lazyWithReload(() => import("./pages/admin/FeedbackSettings"));
 const UnitMaster = lazyWithReload(() => import("./pages/UnitMaster"));
@@ -377,6 +378,7 @@ const App = () => (
                     <Route path="/admin/photo-fingerprints" element={<ProtectedRoute moduleKey="settings"><PhotoFingerprints /></ProtectedRoute>} />
                     <Route path="/admin/knowledge-categories" element={<ProtectedRoute moduleKey="settings"><KnowledgeCategories /></ProtectedRoute>} />
                     <Route path="/admin/currency" element={<ProtectedRoute moduleKey="settings"><CurrencyBilling /></ProtectedRoute>} />
+                    <Route path="/admin/coupons" element={<ProtectedRoute moduleKey="settings"><Coupons /></ProtectedRoute>} />
                     <Route path="/admin/portal-modules" element={<ProtectedRoute moduleKey="settings"><PortalModules /></ProtectedRoute>} />
                     <Route path="/admin/feedback" element={<ProtectedRoute moduleKey="settings"><FeedbackSettings /></ProtectedRoute>} />
                     <Route path="/admin/trash" element={<ProtectedRoute moduleKey="settings"><TrashAdmin /></ProtectedRoute>} />
