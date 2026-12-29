@@ -11,6 +11,8 @@ export type CouponLine = { key: string; kind: "service" | "product"; price: numb
 
 export type AppliedCoupon = {
   coupon_id: string;
+  /** Set when the code typed was a patient's personal code. */
+  code_id?: string | null;
   code: string;
   name: string;
   discount_amount: number;

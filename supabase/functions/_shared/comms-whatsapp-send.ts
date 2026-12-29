@@ -58,9 +58,18 @@ type PatientRow = Record<string, any>;
  * audience broadcast - a journey enrollment isn't tied to one appointment or invoice - so they
  * resolve to "" rather than guessing at one.
  */
+/** "2027-01-03" -> "3 January 2027", the way a patient reads a date. */
+export function formatCouponDate(ymd: string): string {
+  const [y, m, d] = ymd.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return ymd;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+/** `extras` carries values that need a database lookup first (the patient's personal coupon code). */
 export function resolveTemplateVariables(
   variables: Record<string, string> | undefined,
   patient: PatientRow,
+  extras: Record<string, string> = {},
 ): Record<string, string> {
   const clinicName = Deno.env.get("CLINIC_NAME") || "";
   const out: Record<string, string> = {};
@@ -83,6 +92,10 @@ export function resolveTemplateVariables(
         break;
       case "clinic_name":
         out[idx] = clinicName;
+        break;
+      case "coupon_code":
+      case "coupon_valid_until":
+        out[idx] = extras[token] ?? "";
         break;
       default:
         out[idx] = "";

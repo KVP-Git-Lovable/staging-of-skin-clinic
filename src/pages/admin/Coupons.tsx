@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Loader2, Pencil, Plus, Search, Ticket, Trash2, Wand2, X } from "lucide-react";
+import { Copy, Download, KeyRound, Loader2, Pencil, Plus, Search, Ticket, Trash2, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { formatMoney } from "@/lib/currency";
@@ -22,9 +22,9 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  appliesSummary, discountSummary, draftFromCoupon, draftRules, draftToRow, duplicateDraft, emptyDraft, generateCode,
-  indiaToday, PAYMENT_TYPES, shownStatus, usageSummary, validateDraft, validitySummary,
-  type Coupon, type CouponDraft, type CouponStatus, type ShownStatus,
+  appliesSummary, codeShownStatus, codesToCsv, discountSummary, draftFromCoupon, draftRules, draftToRow, duplicateDraft, emptyDraft,
+  generateCode, generationSummary, indiaToday, parsePhones, PAYMENT_TYPES, shownStatus, usageSummary, validateDraft, validitySummary,
+  type Audience, type Coupon, type CouponCodeRow, type CouponDraft, type CouponStatus, type Expiry, type GenerateResult, type ShownStatus,
 } from "@/lib/coupons";
 
 // The coupon tables are newer than the generated database types, so the client is used untyped here.
@@ -58,7 +58,10 @@ function useCoupons() {
         if (!r.released_at) { u.used += 1; u.given += Number(r.discount_amount); }
         usage.set(r.coupon_id, u);
       }
-      return { coupons: (data ?? []) as Coupon[], usage };
+      const { data: codeRows } = await db.from("coupon_codes").select("coupon_id");
+      const codeCounts = new Map<string, number>();
+      for (const r of (codeRows ?? []) as { coupon_id: string }[]) codeCounts.set(r.coupon_id, (codeCounts.get(r.coupon_id) ?? 0) + 1);
+      return { coupons: (data ?? []) as Coupon[], usage, codeCounts };
     },
   });
 }
@@ -80,8 +83,9 @@ export default function Coupons() {
   const { data: services = [] } = useServices();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [editing, setEditing] = useState<{ id: string | null; draft: CouponDraft; locked: boolean; status: CouponStatus | null } | null>(null);
+  const [editing, setEditing] = useState<{ id: string | null; draft: CouponDraft; locked: boolean; status: CouponStatus | null; hasCodes: boolean } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Coupon | null>(null);
+  const [codesFor, setCodesFor] = useState<Coupon | null>(null);
   const today = indiaToday();
   const serviceNames = useMemo(() => new Map(services.map((s) => [s.id, s.name])), [services]);
 
@@ -120,7 +124,7 @@ export default function Coupons() {
           <h1 className="page-title flex items-center gap-2"><Ticket className="h-6 w-6 text-primary" /> Coupons</h1>
           <p className="page-subtitle">Create discount codes for offers. Staff type the code on the billing screen and the discount is shown straight away.</p>
         </div>
-        <Button onClick={() => setEditing({ id: null, draft: emptyDraft(), locked: false, status: null })}>
+        <Button onClick={() => setEditing({ id: null, draft: emptyDraft(), locked: false, status: null, hasCodes: false })}>
           <Plus className="mr-2 h-4 w-4" /> New coupon
         </Button>
       </div>
@@ -165,7 +169,10 @@ export default function Coupons() {
                 {rows.map(({ c, usage, shown }) => (
                   <TableRow key={c.id}>
                     <TableCell className="align-top">
-                      <p className="font-mono text-sm font-semibold">{c.code}</p>
+                      <p className="font-mono text-sm font-semibold">
+                        {c.code}
+                        {c.code_mode === "personal" && <Badge variant="outline" className="ml-2 align-middle font-sans text-[10px]">Personal codes</Badge>}
+                      </p>
                       <p className="text-xs text-muted-foreground">{c.name}</p>
                       {c.campaign && <p className="text-xs text-muted-foreground">Campaign: {c.campaign}</p>}
                     </TableCell>
@@ -177,6 +184,7 @@ export default function Coupons() {
                     <TableCell className="whitespace-nowrap align-top text-sm">{validitySummary(c)}</TableCell>
                     <TableCell className="whitespace-nowrap align-top text-sm">
                       {usageSummary(usage.used, c.max_total_uses)}
+                      {c.code_mode === "personal" && <p className="text-xs text-muted-foreground">{data?.codeCounts.get(c.id) ?? 0} codes made</p>}
                       {usage.given > 0 && <p className="text-xs text-muted-foreground">{formatMoney(usage.given)} given</p>}
                     </TableCell>
                     <TableCell className="align-top"><Badge className={STATUS_STYLE[shown]}>{shown}</Badge></TableCell>
@@ -190,8 +198,11 @@ export default function Coupons() {
                     </TableCell>
                     <TableCell className="align-top">
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing({ id: c.id, draft: draftFromCoupon(c), locked: usage.everUsed, status: c.status })}><Pencil className="h-4 w-4" /></Button>
-                        <Button variant="ghost" size="icon" title="Duplicate" onClick={() => setEditing({ id: null, draft: duplicateDraft(c), locked: false, status: null })}><Copy className="h-4 w-4" /></Button>
+                        {c.code_mode === "personal" && (
+                          <Button variant="ghost" size="icon" title="Personal codes" onClick={() => setCodesFor(c)}><KeyRound className="h-4 w-4" /></Button>
+                        )}
+                        <Button variant="ghost" size="icon" title="Edit" onClick={() => setEditing({ id: c.id, draft: draftFromCoupon(c), locked: usage.everUsed, status: c.status, hasCodes: (data?.codeCounts.get(c.id) ?? 0) > 0 })}><Pencil className="h-4 w-4" /></Button>
+                        <Button variant="ghost" size="icon" title="Duplicate" onClick={() => setEditing({ id: null, draft: duplicateDraft(c), locked: false, status: null, hasCodes: false })}><Copy className="h-4 w-4" /></Button>
                         <Button variant="ghost" size="icon" title={usage.everUsed ? "Used coupons can only be deactivated" : "Delete"} disabled={usage.everUsed} onClick={() => setDeleteTarget(c)}>
                           <Trash2 className={`h-4 w-4 ${usage.everUsed ? "" : "text-destructive"}`} />
                         </Button>
@@ -212,11 +223,14 @@ export default function Coupons() {
           initial={editing.draft}
           locked={editing.locked}
           currentStatus={editing.status}
+          hasCodes={editing.hasCodes}
           services={services}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); qc.invalidateQueries({ queryKey: ["admin-coupons"] }); }}
         />
       )}
+
+      {codesFor && <CodesDialog coupon={codesFor} onClose={() => { setCodesFor(null); qc.invalidateQueries({ queryKey: ["admin-coupons"] }); }} />}
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>
@@ -257,8 +271,8 @@ function toggle(list: string[], v: string): string[] {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 }
 
-function CouponEditor({ id, initial, locked, currentStatus, services, onClose, onSaved }: {
-  id: string | null; initial: CouponDraft; locked: boolean; currentStatus: CouponStatus | null; services: ServiceRow[]; onClose: () => void; onSaved: () => void;
+function CouponEditor({ id, initial, locked, currentStatus, hasCodes, services, onClose, onSaved }: {
+  id: string | null; initial: CouponDraft; locked: boolean; currentStatus: CouponStatus | null; hasCodes: boolean; services: ServiceRow[]; onClose: () => void; onSaved: () => void;
 }) {
   const [d, setD] = useState<CouponDraft>(initial);
   const [tried, setTried] = useState(false);
@@ -300,8 +314,17 @@ function CouponEditor({ id, initial, locked, currentStatus, services, onClose, o
         <div className="grid gap-4 lg:grid-cols-[1fr_20rem]">
           <div className="space-y-4">
             <Section title="Basics">
+              <div className="space-y-2">
+                <Label>Code type</Label>
+                <RadioGroup value={d.code_mode} onValueChange={(v) => set({ code_mode: v as CouponDraft["code_mode"] })} className="space-y-1">
+                  <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="shared" disabled={locked || hasCodes} /> One shared code that anyone can use (within the limits below)</label>
+                  <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="personal" disabled={locked || hasCodes} /> A personal code for each patient, made in bulk (cannot be shared; used once)</label>
+                </RadioGroup>
+                {(locked || hasCodes) && <p className="text-xs text-muted-foreground">The code type is fixed because this coupon has been used or has codes.</p>}
+              </div>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Code" error={show("code")} hint="Letters, numbers, - and _. Staff type this on the bill.">
+                <Field label={d.code_mode === "personal" ? "Campaign code" : "Code"} error={show("code")}
+                  hint={d.code_mode === "personal" ? "The offer's own code. Patients get personal codes made for them; this one cannot be used on a bill." : "Letters, numbers, - and _. Staff type this on the bill."}>
                   <div className="flex gap-2">
                     <Input className="font-mono uppercase" value={d.code} disabled={locked} placeholder="BDAY10" onChange={(e) => set({ code: e.target.value.toUpperCase() })} />
                     <Button type="button" variant="outline" disabled={locked} onClick={() => set({ code: generateCode("") })} title="Generate a code"><Wand2 className="h-4 w-4" /></Button>
@@ -404,9 +427,11 @@ function CouponEditor({ id, initial, locked, currentStatus, services, onClose, o
                 <Field label="Total uses (optional)" error={show("max_total_uses")} hint="Empty means no limit.">
                   <Input type="number" min={1} value={d.max_total_uses} onChange={(e) => set({ max_total_uses: e.target.value })} />
                 </Field>
-                <Field label="Uses per patient (optional)" error={show("max_uses_per_patient")} hint="Empty means no limit.">
-                  <Input type="number" min={1} value={d.max_uses_per_patient} onChange={(e) => set({ max_uses_per_patient: e.target.value })} />
-                </Field>
+                {d.code_mode === "shared" && (
+                  <Field label="Uses per patient (optional)" error={show("max_uses_per_patient")} hint="Empty means no limit.">
+                    <Input type="number" min={1} value={d.max_uses_per_patient} onChange={(e) => set({ max_uses_per_patient: e.target.value })} />
+                  </Field>
+                )}
               </div>
             </Section>
           </div>
@@ -556,5 +581,198 @@ function PatientPicker({ ids, error, onChange }: { ids: string[]; error?: string
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
+  );
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const CODE_STYLE: Record<string, string> = {
+  Ready: "bg-success/10 text-success", "Not started": "bg-primary/10 text-primary", Expired: "bg-destructive/10 text-destructive",
+  Used: "bg-muted text-muted-foreground", Cancelled: "bg-muted text-muted-foreground",
+};
+const dmy = (s: string | null) => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
+
+type PatientLite = { id: string; first_name: string; last_name: string; phone: string | null };
+
+/** Personal codes of one campaign coupon: make them in bulk, see who has which, download the list, cancel one. */
+function CodesDialog({ coupon, onClose }: { coupon: Coupon; onClose: () => void }) {
+  const qc = useQueryClient();
+  const today = indiaToday();
+  const [kind, setKind] = useState<Audience["kind"]>("birthday_month");
+  const [month, setMonth] = useState(new Date().getMonth() + 1);
+  const [phonesText, setPhonesText] = useState("");
+  const [patientIds, setPatientIds] = useState<string[]>([]);
+  const [prefix, setPrefix] = useState(coupon.code.replace(/[^A-Z0-9]/g, "").slice(0, 8));
+  const [expiryMode, setExpiryMode] = useState<Expiry["mode"]>("birthday_window");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null);
+  const [filter, setFilter] = useState("");
+
+  const audience = (): Audience =>
+    kind === "all" ? { kind } : kind === "birthday_month" ? { kind, month } : kind === "phones" ? { kind, phones: parsePhones(phonesText) } : { kind, ids: patientIds };
+  const expiry = (): Expiry => (expiryMode === "fixed" ? { mode: "fixed", from, to } : { mode: expiryMode });
+
+  const codes = useQuery({
+    queryKey: ["coupon-codes", coupon.id],
+    queryFn: async () => {
+      const { data, error } = await db.from("coupon_codes").select("*").eq("coupon_id", coupon.id).order("created_at", { ascending: false }).limit(2000);
+      if (error) throw error;
+      const rows = (data ?? []) as CouponCodeRow[];
+      const ids = [...new Set(rows.map((r) => r.patient_id))];
+      const people = new Map<string, PatientLite>();
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data: p } = await db.from("patients").select("id, first_name, last_name, phone").in("id", ids.slice(i, i + 200));
+        for (const x of (p ?? []) as PatientLite[]) people.set(x.id, x);
+      }
+      const { data: red } = await db.from("coupon_redemptions").select("code_id").eq("coupon_id", coupon.id).is("released_at", null).not("code_id", "is", null);
+      const used = new Set(((red ?? []) as { code_id: string }[]).map((r) => r.code_id));
+      return { rows, people, used };
+    },
+  });
+
+  const run = useMutation({
+    mutationFn: async (dry: boolean) => {
+      const { data, error } = await db.rpc("coupon_generate_codes", {
+        p_coupon_id: coupon.id, p_audience: audience(), p_prefix: prefix, p_expiry: expiry(), p_dry_run: dry,
+      });
+      if (error) throw new Error(error.message);
+      return { result: data as GenerateResult, dry };
+    },
+    onSuccess: ({ result, dry }) => {
+      setNote({ text: generationSummary(result), ok: result.ok });
+      if (result.ok && !dry) { toast.success(`Made ${result.created} codes`); qc.invalidateQueries({ queryKey: ["coupon-codes", coupon.id] }); }
+    },
+    onError: (e: Error) => setNote({ text: e.message, ok: false }),
+  });
+
+  const setCodeStatus = useMutation({
+    mutationFn: async ({ id, status }: { id: string; status: "active" | "revoked" }) => {
+      const { error } = await db.from("coupon_codes").update({ status }).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["coupon-codes", coupon.id] }),
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const list = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return (codes.data?.rows ?? []).map((r) => {
+      const p = codes.data?.people.get(r.patient_id);
+      return { r, name: p ? `${p.first_name} ${p.last_name}`.trim() : "Patient", phone: p?.phone ?? "", shown: codeShownStatus(r, codes.data?.used.has(r.id) ?? false, today, coupon) };
+    }).filter((x) => !q || [x.r.code, x.name, x.phone].some((s) => s.toLowerCase().includes(q)));
+  }, [codes.data, filter, today, coupon]);
+
+  const download = () => {
+    const csv = codesToCsv(list.map((x) => ({ code: x.r.code, patient: x.name, phone: x.phone, valid_from: x.r.valid_from, valid_to: x.r.valid_to, status: x.shown })));
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `${coupon.code.toLowerCase()}-codes.csv`; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const counts = list.reduce<Record<string, number>>((m, x) => ({ ...m, [x.shown]: (m[x.shown] ?? 0) + 1 }), {});
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Personal codes: {coupon.name}</DialogTitle>
+          <DialogDescription>
+            Each patient gets their own code. It works for that patient only, once, and cannot be passed on. Staff type it on the bill like any coupon.
+          </DialogDescription>
+        </DialogHeader>
+
+        <Section title="Make codes">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="For">
+              <Select value={kind} onValueChange={(v) => { setKind(v as Audience["kind"]); setNote(null); }}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="birthday_month">Patients with a birthday in a month</SelectItem>
+                  <SelectItem value="patients">Patients I choose</SelectItem>
+                  <SelectItem value="phones">Phone numbers I paste</SelectItem>
+                  <SelectItem value="all">All patients with a phone number</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            {kind === "birthday_month" && (
+              <Field label="Birthday month">
+                <Select value={String(month)} onValueChange={(v) => { setMonth(Number(v)); setNote(null); }}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{MONTHS.map((m, i) => <SelectItem key={m} value={String(i + 1)}>{m}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+            )}
+            <Field label="Code prefix" hint="For example BDAY gives BDAY-7K3QPX.">
+              <Input className="font-mono uppercase" maxLength={12} value={prefix} onChange={(e) => setPrefix(e.target.value.toUpperCase())} />
+            </Field>
+          </div>
+          {kind === "patients" && <PatientPicker ids={patientIds} onChange={setPatientIds} />}
+          {kind === "phones" && (
+            <Field label="Phone numbers" hint={`${parsePhones(phonesText).length} numbers found. Commas, spaces or new lines all work.`}>
+              <Textarea rows={3} value={phonesText} onChange={(e) => setPhonesText(e.target.value)} placeholder="9876543210, +91 98765 43211" />
+            </Field>
+          )}
+          <div className="space-y-2">
+            <Label>Each code is valid</Label>
+            <RadioGroup value={expiryMode} onValueChange={(v) => { setExpiryMode(v as Expiry["mode"]); setNote(null); }} className="space-y-1">
+              <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="birthday_window" /> In the patient's own birthday period (birthday to the same date next month)</label>
+              <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="fixed" /> On the same dates for everyone</label>
+              <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="campaign" /> Whenever the campaign is valid (dates set on the coupon)</label>
+            </RadioGroup>
+            {expiryMode === "fixed" && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="From (optional)"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+                <Field label="Until"><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" disabled={run.isPending} onClick={() => run.mutate(true)}>Check who would get a code</Button>
+            <Button disabled={run.isPending} onClick={() => run.mutate(false)}>
+              {run.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Make the codes
+            </Button>
+            <span className="text-xs text-muted-foreground">Patients who already have an active code for this offer are skipped.</span>
+          </div>
+          {note && <p className={`text-sm ${note.ok ? "text-success" : "text-destructive"}`}>{note.text}</p>}
+        </Section>
+
+        <Section title={`Codes made (${codes.data?.rows.length ?? 0})`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input className="w-64" placeholder="Search code, name or phone" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            <Button variant="outline" disabled={list.length === 0} onClick={download}><Download className="mr-2 h-4 w-4" /> Download list (CSV)</Button>
+            <span className="text-xs text-muted-foreground">{Object.entries(counts).map(([k, v]) => `${v} ${k.toLowerCase()}`).join(" · ")}</span>
+          </div>
+          {codes.isLoading ? <Skeleton className="h-24" /> : list.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">No codes yet.</p>
+          ) : (
+            <div className="max-h-80 overflow-y-auto rounded-md border">
+              <Table>
+                <TableHeader><TableRow><TableHead>Code</TableHead><TableHead>Patient</TableHead><TableHead>Valid</TableHead><TableHead>Status</TableHead><TableHead className="text-right" /></TableRow></TableHeader>
+                <TableBody>
+                  {list.map(({ r, name, phone, shown }) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="font-mono text-sm">{r.code}</TableCell>
+                      <TableCell className="text-sm">{name}<p className="text-xs text-muted-foreground">{phone}</p></TableCell>
+                      <TableCell className="whitespace-nowrap text-xs">{r.valid_from || r.valid_to ? `${dmy(r.valid_from) || "…"} to ${dmy(r.valid_to) || "…"}` : "Campaign dates"}</TableCell>
+                      <TableCell><Badge className={CODE_STYLE[shown]}>{shown}</Badge></TableCell>
+                      <TableCell className="text-right">
+                        {shown !== "Used" && (
+                          <Button variant="ghost" size="sm" disabled={setCodeStatus.isPending}
+                            onClick={() => setCodeStatus.mutate({ id: r.id, status: r.status === "active" ? "revoked" : "active" })}>
+                            {r.status === "active" ? "Cancel code" : "Restore"}
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Section>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Close</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

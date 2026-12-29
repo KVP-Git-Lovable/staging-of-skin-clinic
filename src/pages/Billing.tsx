@@ -1908,7 +1908,7 @@ const Billing = () => {
         if (coupon) {
           const { data: red, error: redErr } = await (supabase as any).rpc("coupon_redeem", {
             p_coupon_id: coupon.coupon_id, p_patient_id: patientId || null, p_lines: couponLinesPayload(couponLines),
-            p_payment_type: "One-time", p_invoice_id: newInvoiceId, p_group_id: null,
+            p_payment_type: "One-time", p_invoice_id: newInvoiceId, p_group_id: null, p_code_id: coupon.code_id ?? null,
           });
           if (redErr) throw new Error(redErr.message);
           if (!red?.ok) throw new Error(String(red?.message ?? "The coupon could not be used."));

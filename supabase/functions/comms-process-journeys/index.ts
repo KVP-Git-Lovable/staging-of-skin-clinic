@@ -10,7 +10,7 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { authenticateCronRequest } from "../_shared/cron-auth.ts";
 import { resolveAudience } from "../_shared/comms-audience.ts";
 import { computeNextRun } from "../_shared/comms-schedule.ts";
-import { sendWhatsAppTemplate, resolveTemplateVariables } from "../_shared/comms-whatsapp-send.ts";
+import { sendWhatsAppTemplate, resolveTemplateVariables, formatCouponDate } from "../_shared/comms-whatsapp-send.ts";
 import { isExcluded, loadExcludedPatientIds, withoutExcluded } from "../_shared/comms-journey-exclusions.ts";
 import { hashedAudienceRow, singleUserUpload } from "../_shared/comms-meta-audience.ts";
 import { decideResponse } from "../_shared/comms-message-response.ts";
@@ -138,7 +138,18 @@ async function processMessageNode(admin: SupabaseClient, journeyId: string, canv
   const { data: tpl } = await admin.from("comms_whatsapp_templates").select("twilio_content_sid").eq("id", templateId).maybeSingle();
   if (!tpl?.twilio_content_sid) return fail("Template is not synced with Twilio yet");
 
-  const contentVariables = resolveTemplateVariables(node.data.variables as Record<string, string> | undefined, patient || {});
+  // A template that carries the patient's personal coupon code needs that code before it can be sent: with none,
+  // the message would go out with a blank where the code should be, so it is not sent at all.
+  const variableTokens = Object.values((node.data.variables as Record<string, string> | undefined) ?? {});
+  const extras: Record<string, string> = {};
+  if (variableTokens.some((t) => t === "coupon_code" || t === "coupon_valid_until")) {
+    const { data: personal } = await admin.rpc("coupon_code_for_patient", { p_patient_id: enrollment.patient_id });
+    const row = Array.isArray(personal) ? personal[0] : personal;
+    if (!row?.code) return fail("This patient has no personal coupon code that can still be used");
+    extras.coupon_code = String(row.code);
+    extras.coupon_valid_until = row.valid_to ? formatCouponDate(String(row.valid_to)) : "";
+  }
+  const contentVariables = resolveTemplateVariables(node.data.variables as Record<string, string> | undefined, patient || {}, extras);
   const statusCallbackUrl = `${supabaseUrl}/functions/v1/comms-whatsapp-status-webhook`;
   const result = await sendWhatsAppTemplate({ phoneE164: phone, twilioContentSid: tpl.twilio_content_sid, contentVariables, statusCallbackUrl });
 

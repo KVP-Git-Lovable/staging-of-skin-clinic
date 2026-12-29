@@ -28,6 +28,13 @@ export const VARIABLE_GROUPS: VariableGroup[] = [
     ],
   },
   {
+    label: "Coupon",
+    variables: [
+      { name: "coupon_code", label: "Personal coupon code", sample: "BDAY-7K3QPX" },
+      { name: "coupon_valid_until", label: "Code valid until", sample: "3 January 2027" },
+    ],
+  },
+  {
     label: "Clinic",
     variables: [{ name: "clinic_name", label: "Clinic name", sample: "The Skin Clinic" }],
   },

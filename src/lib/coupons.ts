@@ -11,6 +11,7 @@ export type DiscountType = "percent" | "fixed";
 export type AppliesTo = "all" | "selected";
 export type PatientScope = "anyone" | "listed" | "birthday_window";
 export type CouponStatus = "draft" | "active" | "inactive";
+export type CodeMode = "shared" | "personal";
 export const PAYMENT_TYPES = ["One-time", "Staged", "Recurring"] as const;
 
 export type Coupon = {
@@ -35,6 +36,7 @@ export type Coupon = {
   max_uses_per_patient: number | null;
   status: CouponStatus;
   campaign: string | null;
+  code_mode: CodeMode;
   created_at: string;
   updated_at: string;
 };
@@ -60,6 +62,7 @@ export type CouponDraft = {
   valid_to: string;
   max_total_uses: string;
   max_uses_per_patient: string;
+  code_mode: CodeMode;
 };
 
 export const emptyDraft = (): CouponDraft => ({
@@ -68,6 +71,7 @@ export const emptyDraft = (): CouponDraft => ({
   applies_to: "all", service_ids: [], categories: [], include_products: false, payment_types: [],
   patient_scope: "anyone", patient_ids: [],
   valid_from: "", valid_to: "", max_total_uses: "", max_uses_per_patient: "",
+  code_mode: "shared",
 });
 
 export const draftFromCoupon = (c: Coupon): CouponDraft => ({
@@ -81,6 +85,7 @@ export const draftFromCoupon = (c: Coupon): CouponDraft => ({
   valid_from: c.valid_from ?? "", valid_to: c.valid_to ?? "",
   max_total_uses: c.max_total_uses == null ? "" : String(c.max_total_uses),
   max_uses_per_patient: c.max_uses_per_patient == null ? "" : String(c.max_uses_per_patient),
+  code_mode: c.code_mode ?? "shared",
 });
 
 /** A copy for "Duplicate": same rules, new code needed, always starts as a draft. */
@@ -151,7 +156,9 @@ export function draftToRow(d: CouponDraft, status: CouponStatus) {
     valid_from: d.valid_from || null,
     valid_to: d.valid_to || null,
     max_total_uses: num(d.max_total_uses),
-    max_uses_per_patient: num(d.max_uses_per_patient),
+    // A personal code is bound to one patient and used once, so a per-patient limit means nothing there.
+    max_uses_per_patient: d.code_mode === "personal" ? null : num(d.max_uses_per_patient),
+    code_mode: d.code_mode,
     status,
   };
 }
@@ -211,3 +218,72 @@ export const usageSummary = (used: number, limit: number | null): string => (lim
 
 /** Fields that cannot change once a coupon has been used (the database refuses it too). */
 export const LOCKED_AFTER_USE = ["code", "discount_type", "discount_value", "max_discount"] as const;
+
+// ── Personal codes: one code per patient, made in bulk from a campaign coupon ───────────────────────
+
+export type CouponCodeRow = {
+  id: string; coupon_id: string; code: string; patient_id: string;
+  valid_from: string | null; valid_to: string | null; status: "active" | "revoked"; sent_at: string | null; created_at: string;
+};
+
+export type Audience =
+  | { kind: "all" }
+  | { kind: "birthday_month"; month: number }
+  | { kind: "phones"; phones: string[] }
+  | { kind: "patients"; ids: string[] };
+
+export type Expiry = { mode: "birthday_window" } | { mode: "fixed"; from: string; to: string } | { mode: "campaign" };
+
+/** Phone numbers pasted in any layout (commas, spaces, new lines, +91, dashes) as unique 10-digit numbers. */
+export function parsePhones(text: string): string[] {
+  const out = new Set<string>();
+  for (const part of text.split(/[\n,;\t]+/)) {
+    const digits = part.replace(/\D/g, "");
+    if (digits.length >= 10) out.add(digits.slice(-10));
+  }
+  return [...out];
+}
+
+export type CodeShown = "Ready" | "Not started" | "Expired" | "Used" | "Cancelled";
+
+/** What staff see for one personal code. `today` is the India date; `campaign` supplies dates the code lacks. */
+export function codeShownStatus(
+  code: Pick<CouponCodeRow, "status" | "valid_from" | "valid_to">, used: boolean, today: string,
+  campaign: Pick<Coupon, "valid_from" | "valid_to">,
+): CodeShown {
+  if (code.status === "revoked") return "Cancelled";
+  if (used) return "Used";
+  const own = code.valid_from !== null || code.valid_to !== null;
+  const from = own ? code.valid_from : campaign.valid_from;
+  const to = own ? code.valid_to : campaign.valid_to;
+  if (to && today > to) return "Expired";
+  if (from && today < from) return "Not started";
+  return "Ready";
+}
+
+const csvCell = (v: string): string => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+export type CodeExportRow = { code: string; patient: string; phone: string; valid_from: string | null; valid_to: string | null; status: string };
+/** The list to hand to whoever sends the messages. */
+export function codesToCsv(rows: CodeExportRow[]): string {
+  const head = ["Code", "Patient", "Phone", "Valid from", "Valid until", "Status"];
+  const lines = rows.map((r) => [r.code, r.patient, r.phone, r.valid_from ?? "", r.valid_to ?? "", r.status].map(csvCell).join(","));
+  return [head.join(","), ...lines].join("\n");
+}
+
+export type GenerateResult = {
+  ok: boolean; message?: string; dry_run?: boolean; matched?: number; eligible?: number; created?: number;
+  skipped_no_phone?: number; skipped_no_date_of_birth?: number; skipped_already_has_code?: number;
+};
+
+/** One plain sentence about a dry run or a real run. */
+export function generationSummary(r: GenerateResult): string {
+  if (!r.ok) return r.message ?? "The codes could not be made.";
+  const skipped: string[] = [];
+  if (r.skipped_no_phone) skipped.push(`${r.skipped_no_phone} without a phone number`);
+  if (r.skipped_no_date_of_birth) skipped.push(`${r.skipped_no_date_of_birth} without a date of birth`);
+  if (r.skipped_already_has_code) skipped.push(`${r.skipped_already_has_code} who already have a code`);
+  const tail = skipped.length ? ` Left out: ${skipped.join(", ")}.` : "";
+  return r.dry_run
+    ? `${r.eligible ?? 0} of ${r.matched ?? 0} matching patients would get a code.${tail}`
+    : `Made ${r.created ?? 0} codes for ${r.matched ?? 0} matching patients.${tail}`;
+}
