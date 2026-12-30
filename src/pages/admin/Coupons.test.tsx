@@ -100,4 +100,24 @@ describe("Coupons admin screen", () => {
     expect(await screen.findByText(/has been used, so its code and discount are locked/)).toBeTruthy();
     expect((screen.getByPlaceholderText("BDAY10") as HTMLInputElement).disabled).toBe(true);
   });
+
+  it("keeps the birthday rule out of the main list, as a separate tick for a birthday offer", async () => {
+    renderPage();
+    await screen.findByText("BDAY10");
+    fireEvent.click(screen.getByText("New coupon"));
+    await screen.findByText("Who can use it");
+    expect(screen.getByText("Any patient")).toBeTruthy();
+    expect(screen.getByText("Only the patients I list")).toBeTruthy();
+    expect(screen.queryByText(/Only in the patient's birthday period/)).toBeNull();
+    expect(screen.getByText(/Birthday offer: only in the patient's birthday period/)).toBeTruthy();
+  });
+
+  it("shows the birthday tick already ticked on a coupon that uses it", async () => {
+    renderPage();
+    await screen.findByText("BDAY10");
+    fireEvent.click(screen.getAllByTitle("Edit")[0]);
+    await screen.findByText("Who can use it");
+    const tick = screen.getByText(/Birthday offer: only in the patient's birthday period/).closest("label")!.querySelector('button[role="checkbox"]');
+    expect(tick?.getAttribute("aria-checked")).toBe("true");
+  });
 });

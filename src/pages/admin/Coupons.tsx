@@ -412,12 +412,30 @@ function CouponEditor({ id, initial, locked, currentStatus, hasCodes, services, 
             </Section>
 
             <Section title="Who can use it">
-              <RadioGroup value={d.patient_scope} onValueChange={(v) => set({ patient_scope: v as CouponDraft["patient_scope"] })} className="space-y-2">
+              <RadioGroup
+                value={d.patient_scope === "listed" ? "listed" : "anyone"}
+                onValueChange={(v) => set({ patient_scope: v === "listed" ? "listed" : "anyone" })}
+                className="space-y-2"
+              >
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="anyone" /> Any patient</label>
-                <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="birthday_window" /> Only in the patient's birthday period (from the birthday to the same date next month)</label>
                 <label className="flex items-center gap-2 text-sm"><RadioGroupItem value="listed" /> Only the patients I list</label>
               </RadioGroup>
               {d.patient_scope === "listed" && <PatientPicker ids={d.patient_ids} error={show("patient_scope")} onChange={(patient_ids) => set({ patient_ids })} />}
+              {/* Only for a birthday offer. Shown for a shared code (a personal-code campaign sets each patient's birthday
+                  dates when the codes are made), and kept visible on a coupon that already uses it. */}
+              {d.patient_scope !== "listed" && (d.code_mode === "shared" || d.patient_scope === "birthday_window") && (
+                <label className="flex items-start gap-2 border-t pt-3 text-sm">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={d.patient_scope === "birthday_window"}
+                    onCheckedChange={(v) => set({ patient_scope: v === true ? "birthday_window" : "anyone" })}
+                  />
+                  <span>
+                    Birthday offer: only in the patient's birthday period
+                    <span className="block text-xs text-muted-foreground">From the birthday to the same date next month. Leave this off for any other kind of coupon.</span>
+                  </span>
+                </label>
+              )}
             </Section>
 
             <Section title="Dates and limits">
