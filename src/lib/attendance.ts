@@ -156,6 +156,22 @@ export interface FaceVerdict {
 }
 
 /**
+ * True when the face CHECK ITSELF broke - the service could not be reached or answered with an error - as opposed
+ * to a clear answer (a match, a mismatch, "no profile photo", "not a staff login"). Only this kind of failure is
+ * ever allowed to fall back to a check-in with no face verification: a face that does not match the photo is a
+ * real "no", not a fault of the app.
+ */
+export const isFaceServiceFault = (result: FaceResult): boolean => result.status === "bypassed" && !result.reason;
+
+/** What is recorded when somebody carries on after the face check broke. Flagged for review, never "verified". */
+export const unverifiedVerdict = (): FaceVerdict => ({
+  proceed: true,
+  retry: false,
+  message: "Checked in without face verification. Your attendance is recorded and flagged for review.",
+  recordStatus: "bypassed",
+});
+
+/**
  * What to do with a face comparison.
  *
  * The clinic's rule is "no match, no attendance", and a real mismatch is

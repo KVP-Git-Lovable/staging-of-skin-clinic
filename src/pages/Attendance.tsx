@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CameraDialog } from "@/components/shared/CameraDialog";
 import { MAX_FACE_ATTEMPTS } from "@/lib/attendance";
 import { useMyAttendanceDay } from "@/hooks/useMyAttendanceDay";
+import { FaceFaultPrompt } from "@/components/attendance/FaceFaultPrompt";
 import { MyAttendanceHistory } from "@/components/attendance/MyAttendanceHistory";
 
 /**
@@ -38,7 +39,7 @@ import { MyAttendanceHistory } from "@/components/attendance/MyAttendanceHistory
 export default function Attendance() {
   const {
     record, buttons, busy, mode, stepLabel, attempt,
-    hasPhoto, config, closedToday, press, cameraProps, hours,
+    hasPhoto, config, closedToday, press, cameraProps, hours, fault, tryAgainAfterFault, continueWithoutFace,
   } = useMyAttendanceDay();
 
   return (
@@ -98,6 +99,8 @@ export default function Attendance() {
             </Button>
           </div>
 
+          <FaceFaultPrompt fault={fault} busy={busy} onTryAgain={tryAgainAfterFault} onContinue={continueWithoutFace} />
+
           {buttons.start.disabled && buttons.end.disabled && (
             <p className="text-sm flex items-center gap-2 text-success">
               <CheckCircle2 className="h-4 w-4" />Your day is complete. See you tomorrow.
@@ -156,5 +159,5 @@ export function FaceBadge({ status }: { status: string }) {
   if (status === "failed") {
     return <Badge variant="outline" className="mt-1 gap-1 text-destructive border-destructive/40"><ShieldAlert className="h-3 w-3" />Face not matched</Badge>;
   }
-  return <Badge variant="outline" className="mt-1 gap-1 text-muted-foreground"><ShieldAlert className="h-3 w-3" />Not checked</Badge>;
+  return <Badge variant="outline" className="mt-1 gap-1 text-warning border-warning/40"><ShieldAlert className="h-3 w-3" />Without face check</Badge>;
 }

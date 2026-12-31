@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import {
-  attendancePhotoPath, faceFailureReason, faceVerdict,
+  attendancePhotoPath, faceFailureReason, faceVerdict, isFaceServiceFault, unverifiedVerdict,
   type FaceFailureReason, type FaceResult,
 } from "@/lib/attendance";
 import { stampPhotoOrOriginal } from "@/lib/stampPhoto";
@@ -56,6 +56,12 @@ const today = attendanceToday;
 
 export type DayStep = "idle" | "registering" | "locating" | "photo" | "verifying" | "saving";
 export type DayKind = "check_in" | "check_out";
+/**
+ * Set when the app itself broke while checking the face (the selfie would not upload, or the face service did not
+ * answer). The person is offered a way on: try again, or record the day without face verification. `path` is the
+ * selfie if it did get stored, so carrying on keeps the photo for whoever reviews it.
+ */
+export type FaceFault = { kind: DayKind; reason: "upload" | "service"; path: string | null };
 
 export function useMyAttendanceDay() {
   const { staffProfile } = useAuth();
@@ -65,6 +71,7 @@ export function useMyAttendanceDay() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [step, setStep] = useState<DayStep>("idle");
   const [attempt, setAttempt] = useState(0);
+  const [fault, setFault] = useState<FaceFault | null>(null);
   /** Which end of the day the open camera is for. */
   const [mode, setMode] = useState<DayKind>("check_in");
   /**
@@ -135,6 +142,7 @@ export function useMyAttendanceDay() {
   const press = (kind: DayKind) => {
     setMode(kind);
     setAttempt(0);
+    setFault(null);
     // Starts now so it is ready by the time the selfie is taken.
     beginLocating();
     // Selfie switched off in settings: record the day without a camera, a
@@ -175,7 +183,7 @@ export function useMyAttendanceDay() {
    * refused attempt should still leave the photo behind for an admin to look
    * at when somebody says the check was wrong.
    */
-  const submit = async (file: File | null, kind: DayKind) => {
+  const submit = async (file: File | null, kind: DayKind, skipFace = false, knownPath: string | null = null) => {
     if (!staffId) return;
     const now = new Date();
     const thisAttempt = attempt + 1;
@@ -198,8 +206,8 @@ export function useMyAttendanceDay() {
         address = located?.address ?? null;
       }
 
-      let path: string | null = null;
-      if (file) {
+      let path: string | null = knownPath;
+      if (file && !knownPath) {
         setStep("photo");
         // Never costs the check-in: on any failure the unstamped photo is used.
         const stamped = await stampPhotoOrOriginal(file, {
@@ -212,7 +220,17 @@ export function useMyAttendanceDay() {
         path = attendancePhotoPath(staffId, kind, now);
         const { error: upErr } = await supabase.storage
           .from("attendance-photos").upload(path, stamped, { contentType: "image/jpeg" });
-        if (upErr) throw upErr;
+        if (upErr) {
+          // The app broke, not the face. Offer a way on instead of losing the day; carrying on records no photo.
+          if (!skipFace) {
+            setAttempt(0);
+            setStep("idle");
+            setFault({ kind, reason: "upload", path: null });
+            toast.error("Your selfie could not be uploaded. You can try again, or check in without face verification.", { duration: 8000 });
+            return;
+          }
+          path = null;
+        }
       }
 
       setStep("verifying");
@@ -220,7 +238,7 @@ export function useMyAttendanceDay() {
       // baseline photo server-side, so nobody can ask it to compare a selfie
       // against somebody else's face.
       let result: FaceResult = { status: "bypassed", confidence: 0 };
-      if (path) try {
+      if (path && !skipFace) try {
         const { data, error } = await supabase.functions.invoke("verify-face-match", {
           body: { selfie_path: path },
         });
@@ -241,7 +259,17 @@ export function useMyAttendanceDay() {
         result = { status: "bypassed", confidence: 0 };
       }
 
-      const verdict = faceVerdict(result, thisAttempt, config.face_max_attempts);
+      // The face check itself broke: one failure is enough to offer the way on. A clear "no" (a face that does not
+      // match, no photo on file) is not a fault and goes the usual way below.
+      if (!skipFace && isFaceServiceFault(result)) {
+        setAttempt(0);
+        setStep("idle");
+        setFault({ kind, reason: "service", path });
+        toast.error("Face verification ran into a problem. You can try again, or check in without face verification.", { duration: 8000 });
+        return;
+      }
+
+      const verdict = skipFace ? unverifiedVerdict() : faceVerdict(result, thisAttempt, config.face_max_attempts);
       if (!verdict.proceed) {
         // A refusal the person cannot retry their way out of does not spend
         // one of their goes: add the photo, come back, and all three are there.
@@ -282,6 +310,7 @@ export function useMyAttendanceDay() {
       }
 
       setAttempt(0);
+      setFault(null);
       await refetch();
       void qc.invalidateQueries({ queryKey: ["dashboard-attendance"] });
       toast.success(
@@ -292,6 +321,24 @@ export function useMyAttendanceDay() {
     } finally {
       setStep("idle");
     }
+  };
+
+  /** After a fault: take the selfie again. */
+  const tryAgainAfterFault = () => {
+    if (!fault) return;
+    const kind = fault.kind;
+    setFault(null);
+    setMode(kind);
+    beginLocating();
+    setCameraOpen(true);
+  };
+
+  /** After a fault: record the day without face verification. Saved flagged for review, with the selfie if it got stored. */
+  const continueWithoutFace = () => {
+    if (!fault) return;
+    const f = fault;
+    setFault(null);
+    void submit(null, f.kind, true, f.path);
   };
 
   /**
@@ -332,6 +379,9 @@ export function useMyAttendanceDay() {
     step,
     stepLabel,
     attempt,
+    fault,
+    tryAgainAfterFault,
+    continueWithoutFace,
     hasPhoto,
     config,
     closedToday,

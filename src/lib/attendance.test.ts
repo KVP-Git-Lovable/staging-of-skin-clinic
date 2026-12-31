@@ -5,6 +5,8 @@ import {
   dayPhase,
   elapsedLabel,
   faceVerdict,
+  isFaceServiceFault,
+  unverifiedVerdict,
   greeting,
   hoursWorked,
   attendancePhotoPath,
@@ -384,5 +386,25 @@ describe("the check-in hook", () => {
     const fn = hook().split("async function refusalReason")[1].split("export")[0];
     expect(fn).toMatch(/return null/);
     expect(fn).toMatch(/catch \{\s*return null;\s*\}/);
+  });
+});
+
+describe("when the app breaks while the face is being checked", () => {
+  it("counts only a broken check as a fault, never a clear answer", () => {
+    expect(isFaceServiceFault({ status: "bypassed", confidence: 0 })).toBe(true);
+    expect(isFaceServiceFault({ status: "verified", confidence: 91 })).toBe(false);
+    expect(isFaceServiceFault({ status: "failed", confidence: 20 })).toBe(false);
+    expect(isFaceServiceFault({ status: "bypassed", confidence: 0, reason: "no_photo" })).toBe(false);
+    expect(isFaceServiceFault({ status: "bypassed", confidence: 0, reason: "not_staff" })).toBe(false);
+  });
+  it("records a check-in without face verification as bypassed, flagged for review, never verified", () => {
+    const v = unverifiedVerdict();
+    expect(v.proceed).toBe(true);
+    expect(v.recordStatus).toBe("bypassed");
+    expect(v.message).toContain("flagged for review");
+  });
+  it("still never lets a face that does not match through, at any attempt", () => {
+    const mismatch = { status: "failed" as const, confidence: 12 };
+    for (const attempt of [1, 2, 3]) expect(faceVerdict(mismatch, attempt).proceed).toBe(false);
   });
 });
