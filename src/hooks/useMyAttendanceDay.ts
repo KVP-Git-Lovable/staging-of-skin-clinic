@@ -261,7 +261,8 @@ export function useMyAttendanceDay() {
 
       // The face check itself broke: one failure is enough to offer the way on. A clear "no" (a face that does not
       // match, no photo on file) is not a fault and goes the usual way below.
-      if (!skipFace && isFaceServiceFault(result)) {
+      // Only when a face check was actually asked for: with the selfie switched off there is nothing to be broken.
+      if (config.require_selfie && !skipFace && isFaceServiceFault(result)) {
         setAttempt(0);
         setStep("idle");
         setFault({ kind, reason: "service", path });

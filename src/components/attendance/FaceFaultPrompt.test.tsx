@@ -39,7 +39,7 @@ describe("the way on after the app breaks during face verification", () => {
 describe("how the check-in uses it", () => {
   const hook = readFileSync("src/hooks/useMyAttendanceDay.ts", "utf8");
   it("offers the way on after ONE failed check, for a broken service or a failed upload", () => {
-    expect(hook).toContain("if (!skipFace && isFaceServiceFault(result)) {");
+    expect(hook).toContain("if (config.require_selfie && !skipFace && isFaceServiceFault(result)) {");
     expect(hook).toContain('setFault({ kind, reason: "service", path });');
     expect(hook).toContain('setFault({ kind, reason: "upload", path: null });');
   });
